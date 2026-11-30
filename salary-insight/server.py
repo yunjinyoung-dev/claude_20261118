@@ -287,7 +287,7 @@ def main():
     print("연봉 인사이트 실행 중 →", url)
     if a.lan:
         print("다른 기기에서 접속:", f"http://{lan_ip()}:{a.port}")
-    print("실시간 DART 조회:", "켜짐" if state["key"] else "꺼짐 (화면 오른쪽 위 'DART 연결'에서 인증키를 넣으세요)")
+    print("실시간 DART 조회:", "켜짐" if state["key"] else "꺼짐 (화면 오른쪽 위 '스냅샷' 버튼을 눌러 인증키를 넣으세요)")
     print("끝내려면 이 창을 닫거나 Ctrl+C")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
