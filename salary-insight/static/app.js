@@ -1,0 +1,723 @@
+/* 연봉 인사이트 — 화면 로직 */
+(function () {
+  "use strict";
+  const SNAP = window.SNAPSHOT;
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"];
+  const DART_VIEW = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=";
+
+  // ------------------------------------------------------------ 숫자 표기
+  function won(v) {
+    if (v === null || v === undefined || !isFinite(v)) return "-";
+    const man = Math.round(v / 1e4);
+    const eok = Math.floor(man / 1e4), rest = man % 1e4;
+    if (!eok) return rest.toLocaleString() + "만 원";
+    return eok + "억" + (rest ? " " + rest.toLocaleString() + "만" : "") + " 원";
+  }
+  const eok = (v) => (v === null || v === undefined ? "-" : (v / 1e8).toFixed(2) + "억");
+  const man = (v) => (v === null || v === undefined ? "-" : Math.round(v / 1e4).toLocaleString() + "만");
+  const pct = (v, d = 0) => (v === null || v === undefined || !isFinite(v) ? "-" : (v * 100).toFixed(d) + "%");
+  const yrs = (v) => (v === null || v === undefined ? "-" : v.toFixed(1) + "년");
+  const ppl = (v) => (v === null || v === undefined ? "-" : Math.round(v).toLocaleString() + "명");
+  const big = (v) => {
+    if (v === null || v === undefined) return "-";
+    if (v >= 1e12) return (v / 1e12).toFixed(2) + "조 원";
+    return Math.round(v / 1e8).toLocaleString() + "억 원";
+  };
+  function diffPct(a, b) {
+    if (!a || !b) return "";
+    const d = a / b - 1;
+    const cls = d >= 0 ? "up" : "down";
+    return `<span class="${cls}">${d >= 0 ? "+" : ""}${(d * 100).toFixed(1)}%</span>`;
+  }
+
+  // ------------------------------------------------------------ 데이터
+  const companies = SNAP.companies.map((c) => ({ ...c, key: c.corp_code, s: Calc.summarize(c.rows), source: "snapshot" }));
+  const byKey = new Map(companies.map((c) => [c.key, c]));
+  const industries = SNAP.industries;
+  const indStats = new Map(industries.map((i) => [i, Calc.industryStats(companies.filter((c) => c.industry === i))]));
+  const allStats = Calc.industryStats(companies);
+  const liveCos = new Map(); // corp_code → 실시간으로 불러온 회사 (스냅샷에 없는 회사 포함)
+
+  const state = {
+    server: false, live: false,
+    view: "lookup", current: null,
+    compare: [],
+    indBasis: "avgWeighted", indOpen: new Set(),
+    rankSort: { key: "avg", dir: -1 },
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("si.compare") || "[]");
+    if (Array.isArray(saved)) state.compare = saved.filter((k) => byKey.has(k)).slice(0, 5);
+  } catch (e) { /* 저장소를 못 쓰면 기본값 */ }
+  if (!state.compare.length) state.compare = ["00126380", "00164779", "00266961", "00386937"];
+  function saveCompare() { try { localStorage.setItem("si.compare", JSON.stringify(state.compare)); } catch (e) { /* 무시 */ } }
+
+  const getCo = (key) => liveCos.get(key) || byKey.get(key) || null;
+  const norm = (s) => String(s || "").replace(/\(주\)|㈜|주식회사|\s/g, "").toLowerCase();
+  const ALIAS = { "케이티": "KT", "엘지": "LG", "에스케이": "SK", "네이버": "NAVER", "현대차": "현대자동차", "엔씨": "엔씨소프트",
+    "국민은행": "KB국민은행", "기업은행": "IBK기업은행", "에스오일": "S-Oil", "포스코": "POSCO", "삼성sds": "삼성에스디에스", "sds": "삼성에스디에스",
+    "케이티앤지": "KT&G", "한전": "한국전력", "하이닉스": "SK하이닉스", "엘지전자": "LG전자" };
+
+  function snapSearch(q) {
+    let n = norm(q);
+    if (!n) return [];
+    for (const [a, b] of Object.entries(ALIAS)) if (n.includes(norm(a))) n = n.replace(norm(a), norm(b));
+    return companies
+      .map((c) => {
+        const nm = norm(c.name);
+        const r = c.stock_code === n || c.corp_code === n ? 0 : nm === n ? 1 : nm.startsWith(n) ? 2 : nm.includes(n) ? 3 : 9;
+        return [r, c];
+      })
+      .filter((x) => x[0] < 9)
+      .sort((a, b) => a[0] - b[0])
+      .map((x) => x[1]);
+  }
+
+  // ------------------------------------------------------------ 서버(실시간) 연결
+  async function api(path, opt) {
+    const r = await fetch(path, opt);
+    const d = await r.json().catch(() => ({ error: "응답을 읽지 못했습니다" }));
+    if (!r.ok || d.error) throw new Error(d.error || `오류 ${r.status}`);
+    return d;
+  }
+  async function checkServer() {
+    if (location.protocol === "file:") return;
+    try {
+      const d = await api("/api/status");
+      state.server = !!d.server;
+      state.live = !!d.live;
+    } catch (e) { state.server = false; }
+    renderLive();
+  }
+  function renderLive() {
+    const b = $("#liveBtn");
+    b.classList.toggle("on", state.live);
+    $("#liveText").textContent = state.live ? "DART 실시간" : "스냅샷 FY" + SNAP.fiscal_year;
+    b.title = state.live ? "OpenDART에 연결되어 모든 공시 기업을 연도별로 조회합니다" : "수록된 " + companies.length + "개 기업 스냅샷으로 동작 중 · 눌러서 실시간 조회 설정";
+  }
+  $("#liveBtn").addEventListener("click", () => {
+    const dlg = $("#keyDlg");
+    $("#keyErr").textContent = "";
+    if (!state.server) {
+      $("#keyMsg").innerHTML = "지금은 파일을 직접 열었거나 정적 호스팅으로 실행 중이라 수록된 <b>" + companies.length +
+        "개 기업 스냅샷(FY" + SNAP.fiscal_year + ")</b>만 보여 줍니다.<br><br>모든 공시 기업을 연도별로 조회하려면 폴더의 <code>server.py</code>를 실행하세요 (README 참고). OpenDART 인증키는 무료로 발급됩니다.";
+      $("#keyInput").closest("label").hidden = true; $("#keySave").hidden = true;
+    } else {
+      $("#keyMsg").innerHTML = state.live ? "연결되어 있습니다. 다른 인증키로 바꾸려면 새로 입력하세요." :
+        "OpenDART(opendart.fss.or.kr) 인증키를 넣으면 사업보고서를 내는 모든 회사의 연봉을 연도별로 조회합니다. 키는 이 컴퓨터의 <code>dart_api_key.txt</code>에만 저장됩니다.";
+      $("#keyInput").closest("label").hidden = false; $("#keySave").hidden = false;
+    }
+    dlg.showModal();
+  });
+  $("#keyForm").addEventListener("submit", async (e) => {
+    if (e.submitter && e.submitter.value === "cancel") return;
+    e.preventDefault();
+    const key = $("#keyInput").value.trim();
+    $("#keySave").disabled = true; $("#keyErr").textContent = "확인 중… (처음 연결 시 회사 목록을 받느라 몇 초 걸립니다)";
+    try {
+      await api("/api/key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
+      state.live = true; renderLive(); $("#keyDlg").close();
+      if (state.current) showCompany(state.current);
+    } catch (err) { $("#keyErr").textContent = err.message; }
+    finally { $("#keySave").disabled = false; }
+  });
+
+  // KSIC 업종코드 → 업권 (실시간으로 불러온 회사의 업권 비교용 추정)
+  function industryFromKsic(code) {
+    const c = String(code || "");
+    const rules = [["5821", "게임"], ["2042", "유통·소비재"], ["2820", "2차전지"], ["26", "전자·반도체"], ["30", "자동차"], ["19", "정유·화학"], ["20", "정유·화학"],
+      ["24", "중공업·철강·방산"], ["25", "중공업·철강·방산"], ["29", "중공업·철강·방산"], ["31", "중공업·철강·방산"], ["58", "IT·플랫폼"], ["62", "IT·플랫폼"], ["63", "IT·플랫폼"],
+      ["61", "통신"], ["641", "은행"], ["6612", "증권"], ["661", "증권"], ["65", "보험"], ["10", "유통·소비재"], ["11", "유통·소비재"], ["12", "유통·소비재"],
+      ["46", "유통·소비재"], ["47", "유통·소비재"], ["41", "건설"], ["42", "건설"], ["21", "제약·바이오"], ["49", "운송"], ["50", "운송"], ["51", "운송"], ["52", "운송"], ["35", "에너지·공기업"]];
+    for (const [p, i] of rules) if (c.startsWith(p)) return i;
+    return null;
+  }
+
+  async function loadLive(key, nameHint) {
+    const yNow = new Date().getFullYear();
+    const years = [];
+    for (let y = yNow - 5; y <= yNow - 1; y++) years.push(y);
+    const [emp, info] = await Promise.all([
+      api(`/api/employees?corp_code=${key}&years=${years.join(",")}`),
+      api(`/api/company?corp_code=${key}`).catch(() => null),
+    ]);
+    const series = {};
+    let errors = [];
+    for (const y of years) {
+      const d = emp.years[String(y)];
+      if (d && d.status === "000" && d.items.length) {
+        series[y] = { s: Calc.summarize(d.items), rows: d.items, rcept_no: d.items[0].rcept_no };
+      } else if (d && d.status !== "013") errors.push(`${y}: ${d.status_text || d.message}`);
+    }
+    const ys = Object.keys(series).map(Number).sort();
+    const snap = byKey.get(key);
+    const latest = ys.length ? ys[ys.length - 1] : null;
+    const co = {
+      key, corp_code: key,
+      name: snap ? snap.name : (info && info.corp_name) || nameHint || key,
+      stock_code: (info && info.stock_code) || (snap && snap.stock_code) || "",
+      industry: snap ? snap.industry : industryFromKsic(info && info.induty_code),
+      industryGuess: !snap,
+      corp_cls: info && info.corp_cls,
+      note: snap && snap.note,
+      source: "live",
+      series, years: ys, errors,
+      year: latest,
+      s: latest ? series[latest].s : null,
+      rows: latest ? series[latest].rows : [],
+      rcept_no: latest ? series[latest].rcept_no : null,
+    };
+    liveCos.set(key, co);
+    return co;
+  }
+
+  // ------------------------------------------------------------ 툴팁
+  const tip = $("#tip");
+  function showTip(html, x, y) {
+    tip.innerHTML = html; tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    let left = x + 14, top = y + 14;
+    if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+    if (top + r.height > innerHeight - 8) top = y - r.height - 14;
+    tip.style.left = Math.max(8, left) + "px"; tip.style.top = Math.max(8, top) + "px";
+  }
+  document.addEventListener("pointermove", (e) => {
+    const t = e.target.closest && e.target.closest("[data-tip]");
+    if (t) showTip(t.getAttribute("data-tip"), e.clientX, e.clientY);
+    else tip.hidden = true;
+  });
+  document.addEventListener("scroll", () => (tip.hidden = true), true);
+
+  // ------------------------------------------------------------ 차트 (HTML 막대 · SVG)
+  /** items: [{label, value, color, tip, sel, key, valText}] */
+  function hbars(items, opt = {}) {
+    const max = Math.max(opt.max || 0, ...items.map((i) => i.value || 0), opt.ref ? opt.ref.value : 0, 1e-9);
+    const ref = opt.ref ? `<div class="ref" style="left:${(opt.ref.value / max) * 100}%"></div>` : "";
+    return `<div class="hbars">${items.map((i) => `
+      <div class="hb${i.sel ? " sel" : ""}">
+        <div class="lab${i.key ? " click" : ""}" ${i.key ? `data-go="${i.key}"` : ""} title="${esc(i.label)}">${esc(i.label)}</div>
+        <div class="plot" data-tip="${esc(i.tip || "")}"><div class="bar" style="width:${Math.max(0, (i.value || 0) / max) * 100}%;background:${i.color || "var(--accent)"}"></div>${ref}</div>
+        <div class="val">${i.valText ?? ""}</div>
+      </div>`).join("")}</div>`;
+  }
+
+  function niceTicks(lo, hi, n = 5) {
+    const span = hi - lo || 1;
+    const step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || mag * 10;
+    const t = [];
+    const end = Math.ceil(hi / step - 1e-9) * step;
+    for (let v = Math.floor(lo / step + 1e-9) * step; v <= end + step * 1e-6; v += step) t.push(+v.toFixed(10));
+    return t;
+  }
+
+  /** 산점도: points [{x, y, label, key, on, tip}] */
+  function scatter(points, o) {
+    const W = 920, H = 420, m = { l: 56, r: 16, t: 12, b: 40 };
+    const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+    const x0 = 0, x1 = Math.ceil(Math.max(...xs, 1) / 5) * 5;
+    const yTicks = niceTicks(Math.min(...ys) * 0.9, Math.max(...ys) * 1.03);
+    const y0 = yTicks[0], y1 = yTicks[yTicks.length - 1];
+    const X = (v) => m.l + ((v - x0) / (x1 - x0)) * (W - m.l - m.r);
+    const Y = (v) => H - m.b - ((v - y0) / (y1 - y0)) * (H - m.t - m.b);
+    const xt = niceTicks(x0, x1, 6);
+    const pts = [...points].sort((a, b) => a.on - b.on);
+    const lab = points.filter((p) => p.on).sort((a, b) => b.y - a.y);
+    // 위에서부터 이름을 붙이되, 이미 붙인 이름과 겹치면 건너뜀 (나머지는 마우스를 올리면 보임)
+    const placed = [], labelSet = new Set();
+    for (const p of lab) {
+      if (labelSet.size >= (o.labelTop || 6)) break;
+      const px = X(p.x), py = Y(p.y), w = p.label.length * 11 + 10;
+      if (placed.some((q) => Math.abs(q.y - py) < 15 && px < q.x + q.w && q.x < px + w)) continue;
+      placed.push({ x: px, y: py, w }); labelSet.add(p.key);
+    }
+    return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">
+      <g class="axis">
+        ${yTicks.map((t) => `<line class="gridl" x1="${m.l}" x2="${W - m.r}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end">${(t / 1e8).toFixed(1)}억</text>`).join("")}
+        ${xt.map((t) => `<text x="${X(t)}" y="${H - m.b + 18}" text-anchor="middle">${t}년</text>`).join("")}
+        <line class="base" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>
+        <text x="${W - m.r}" y="${H - 4}" text-anchor="end">평균 근속 →</text>
+      </g>
+      ${pts.map((p) => `<circle class="pt" cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.on ? 6 : 4.5}" fill="${p.on ? "var(--accent)" : "var(--dim)"}" stroke="var(--surface)" stroke-width="2" data-go="${p.key}" data-tip="${esc(p.tip)}"/>`).join("")}
+      ${points.filter((p) => labelSet.has(p.key)).map((p) => `<text class="lbl" x="${X(p.x) + 9}" y="${Y(p.y) + 4}">${esc(p.label)}</text>`).join("")}
+    </svg></div>`;
+  }
+
+  /** 선 차트: years[], series [{name, color, values{year: v}}] */
+  function lines(years, series, o = {}) {
+    const W = 900, H = 300, m = { l: 56, r: 64, t: 14, b: 30 };
+    const all = series.flatMap((s) => years.map((y) => s.values[y]).filter((v) => v));
+    if (!all.length) return "";
+    const yt = niceTicks(Math.min(...all) * 0.92, Math.max(...all) * 1.04, 4);
+    const y0 = yt[0], y1 = yt[yt.length - 1];
+    const X = (i) => m.l + (years.length === 1 ? (W - m.l - m.r) / 2 : (i / (years.length - 1)) * (W - m.l - m.r));
+    const Y = (v) => H - m.b - ((v - y0) / (y1 - y0)) * (H - m.t - m.b);
+    const fmt = o.fmt || eok;
+    const paths = series.map((s) => {
+      const pts = years.map((y, i) => (s.values[y] ? [X(i), Y(s.values[y]), y, s.values[y]] : null)).filter(Boolean);
+      const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+      const last = pts[pts.length - 1];
+      return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        ${pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`).join("")}
+        ${last ? `<text class="lbl" x="${last[0] + 9}" y="${last[1] + 4}">${esc(s.name)}</text>` : ""}`;
+    }).join("");
+    const cols = years.map((y, i) => {
+      const w = (W - m.l - m.r) / Math.max(1, years.length - 1);
+      const body = series.map((s) => `${esc(s.name)} <b>${fmt(s.values[y])}</b>`).join("<br>");
+      return `<rect x="${X(i) - w / 2}" y="${m.t}" width="${w}" height="${H - m.t - m.b}" fill="transparent" data-tip="${esc(`<b>FY${y}</b><br>${body}`)}"/>`;
+    }).join("");
+    return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria || "연도별 추이")}">
+      <g class="axis">
+        ${yt.map((t) => `<line class="gridl" x1="${m.l}" x2="${W - m.r}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join("")}
+        ${years.map((y, i) => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${y}</text>`).join("")}
+      </g>${paths}${cols}</svg></div>`;
+  }
+
+  // ------------------------------------------------------------ 탭
+  function setView(v) {
+    state.view = v;
+    $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === v)));
+    $$(".view").forEach((s) => (s.hidden = s.id !== "view-" + v));
+    if (v === "compare") renderCompare();
+    if (v === "industry") renderIndustry();
+    if (v === "ranking") renderRanking();
+    if (v === "about") renderAbout();
+    try { history.replaceState(null, "", "#" + v + (v === "lookup" && state.current ? "/" + state.current : "")); } catch (e) { /* 무시 */ }
+    scrollTo({ top: 0 });
+  }
+  $$(".tabs button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+  document.addEventListener("click", (e) => {
+    const g = e.target.closest("[data-go]");
+    if (g) { e.preventDefault(); openCompany(g.dataset.go); }
+  });
+  function openCompany(key, nameHint) {
+    if (state.view !== "lookup") setView("lookup");
+    showCompany(key, nameHint);
+  }
+
+  // ------------------------------------------------------------ 검색 상자 (조회·비교 공용)
+  function bindSearch(input, list, onPick) {
+    let items = [], idx = -1, seq = 0, timer = null;
+    function draw() {
+      if (!items.length) {
+        list.innerHTML = `<li class="empty">${state.live ? "검색 결과가 없습니다" : "수록 기업 중 결과가 없습니다 · 실시간 조회를 켜면 모든 공시 기업을 찾을 수 있습니다"}</li>`;
+      } else {
+        list.innerHTML = items.map((it, i) => `<li role="option" aria-selected="${i === idx}" data-i="${i}">
+          <span class="nm">${esc(it.name)}</span>
+          ${it.snap ? `<span class="badge">${esc(it.snap.industry)}</span>` : `<span class="badge live">실시간</span>`}
+          <span class="meta">${it.stock_code ? esc(it.stock_code) : "비상장"}${it.snap ? " · " + eok(it.snap.s.all.avg) : ""}</span></li>`).join("");
+      }
+      list.hidden = false;
+    }
+    async function update() {
+      const q = input.value.trim();
+      const my = ++seq;
+      if (!q) { list.hidden = true; items = []; return; }
+      const local = snapSearch(q).slice(0, 8).map((c) => ({ key: c.key, name: c.name, stock_code: c.stock_code, snap: c }));
+      items = local; idx = items.length ? 0 : -1; draw();
+      if (state.live) {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          try {
+            const d = await api("/api/search?q=" + encodeURIComponent(q));
+            if (my !== seq) return;
+            const have = new Set(items.map((i) => i.key));
+            for (const r of d.results) if (!have.has(r.corp_code)) items.push({ key: r.corp_code, name: r.name, stock_code: r.stock_code, snap: byKey.get(r.corp_code) });
+            items = items.slice(0, 14);
+            if (idx < 0 && items.length) idx = 0;
+            draw();
+          } catch (e) { /* 실시간 검색 실패 시 스냅샷 결과만 */ }
+        }, 180);
+      }
+    }
+    function pick(i) {
+      const it = items[i];
+      if (!it) return;
+      list.hidden = true; input.value = ""; items = [];
+      onPick(it.key, it.name);
+    }
+    input.addEventListener("input", update);
+    input.addEventListener("focus", () => input.value.trim() && update());
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden) return;
+      if (e.key === "ArrowDown") { idx = Math.min(items.length - 1, idx + 1); draw(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { idx = Math.max(0, idx - 1); draw(); e.preventDefault(); }
+      else if (e.key === "Enter") { pick(idx < 0 ? 0 : idx); e.preventDefault(); }
+      else if (e.key === "Escape") list.hidden = true;
+    });
+    list.addEventListener("pointerdown", (e) => {
+      const li = e.target.closest("li[data-i]");
+      if (li) { e.preventDefault(); pick(+li.dataset.i); }
+    });
+    input.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 120));
+  }
+
+  // ------------------------------------------------------------ 기업 조회
+  const QUICK = ["삼성전자", "SK하이닉스", "현대자동차", "NAVER", "카카오", "KB국민은행", "삼성증권", "SK텔레콤", "LG에너지솔루션", "대한항공"];
+  $("#quick").innerHTML = QUICK.map((n) => companies.find((c) => c.name === n)).filter(Boolean)
+    .map((c) => `<button class="chip" data-go="${c.key}">${esc(c.name)}</button>`).join("");
+  bindSearch($("#q"), $("#suggest"), (key, name) => showCompany(key, name));
+
+  function rankIn(list, co, f) {
+    const sorted = list.filter((c) => f(c) !== null && f(c) !== undefined).sort((a, b) => f(b) - f(a));
+    const i = sorted.findIndex((c) => c.key === co.key);
+    return i < 0 ? null : { rank: i + 1, of: sorted.length };
+  }
+
+  async function showCompany(key, nameHint) {
+    state.current = key;
+    try { history.replaceState(null, "", "#lookup/" + key); } catch (e) { /* 무시 */ }
+    const box = $("#detail");
+    const snap = byKey.get(key);
+    if (state.live) {
+      box.innerHTML = snap ? renderDetail(snap) + `<div class="loading">DART에서 연도별 추이를 불러오는 중…</div>` : `<div class="loading">DART에서 ${esc(nameHint || "")} 공시를 불러오는 중…</div>`;
+      try {
+        const co = liveCos.get(key) || (await loadLive(key, nameHint));
+        if (state.current !== key) return;
+        if (!co.s) {
+          box.innerHTML = `<div class="panel empty-state"><strong>${esc(co.name)}</strong>최근 5개 사업연도의 사업보고서 「직원 현황」 공시가 없습니다.<br>
+            사업보고서 제출 대상(상장사·일정 규모 이상 증권 발행 법인)이 아니면 DART에 연봉 정보가 없습니다.${co.errors.length ? `<br><span class="error">${esc(co.errors.join(" / "))}</span>` : ""}</div>`;
+          return;
+        }
+        box.innerHTML = renderDetail(co);
+      } catch (err) {
+        box.innerHTML = (snap ? renderDetail(snap) : "") + `<div class="panel error">실시간 조회 실패: ${esc(err.message)}</div>`;
+      }
+    } else if (snap) {
+      box.innerHTML = renderDetail(snap);
+    } else {
+      box.innerHTML = `<div class="panel empty-state"><strong>수록되지 않은 기업입니다</strong>오른쪽 위 버튼으로 실시간 조회를 켜면 DART의 모든 공시 기업을 찾을 수 있습니다.</div>`;
+    }
+    const btn = $("#addCmp");
+    if (btn) btn.addEventListener("click", () => {
+      if (!state.compare.includes(key)) {
+        if (state.compare.length >= 5) state.compare.shift();
+        state.compare.push(key); saveCompare();
+      }
+      setView("compare");
+    });
+  }
+
+  function renderDetail(co) {
+    const s = co.s;
+    const ind = co.industry ? indStats.get(co.industry) : null;
+    const peers = co.industry ? companies.filter((c) => c.industry === co.industry) : [];
+    const pool = co.source === "snapshot" || co.year === SNAP.fiscal_year ? [...companies.filter((c) => c.key !== co.key), co] : null;
+    const rAll = pool ? rankIn(pool, co, (c) => c.s.all.avg) : null;
+    const rInd = pool && peers.length ? rankIn([...peers.filter((c) => c.key !== co.key), co], co, (c) => c.s.all.avg) : null;
+    const listed = co.stock_code ? "상장 · " + co.stock_code : "비상장";
+    const yearTxt = "FY" + co.year + " 사업보고서";
+    const other = s.all.other > 0;
+
+    const tiles = `
+      <div class="tiles">
+        <div class="tile hero"><div class="k">1인 평균 급여 (전체)</div><div class="v">${won(s.all.avg)}</div>
+          <div class="d">${rAll ? `수록 기업 ${rAll.of}곳 중 ${rAll.rank}위` : ""}${ind && ind.avgWeighted ? ` · ${esc(co.industry)} 평균 대비 ${diffPct(s.all.avg, ind.avgWeighted)}` : ""}</div></div>
+        <div class="tile"><div class="k"><i class="sw-dot" style="background:var(--male)"></i>남성 평균</div><div class="v">${eok(s.male.avg)}</div><div class="d">${ppl(s.male.people)} · 근속 ${yrs(s.male.tenure)}</div></div>
+        <div class="tile"><div class="k"><i class="sw-dot" style="background:var(--female)"></i>여성 평균</div><div class="v">${eok(s.female.avg)}</div><div class="d">${ppl(s.female.people)} · 근속 ${yrs(s.female.tenure)}</div></div>
+        <div class="tile"><div class="k">남녀 급여 격차</div><div class="v">${pct(s.gap, 1)}</div><div class="d">여성 평균이 남성보다 ${s.gap !== null ? man(s.male.avg - s.female.avg) + " 원 적음" : "-"}</div></div>
+        <div class="tile"><div class="k">평균 근속</div><div class="v">${yrs(s.all.tenure)}</div><div class="d">${ind ? `${esc(co.industry)} 평균 ${yrs(ind.tenure)}` : ""}</div></div>
+        <div class="tile"><div class="k">직원 수</div><div class="v">${Math.round(s.all.people).toLocaleString()}<small>명</small></div><div class="d">계약직 ${pct(s.contractRatio, 1)} · 여성 ${pct(s.femaleRatio, 0)}</div></div>
+        <div class="tile"><div class="k">연간 급여 총액</div><div class="v">${big(s.all.total)}</div><div class="d">직원 급여 합계 (공시값)</div></div>
+      </div>`;
+
+    const benchItems = [
+      { label: "남성", value: s.male.avg, color: "var(--male)", valText: `${eok(s.male.avg)} <em>${ppl(s.male.people)}</em>`, tip: `<b>남성</b> ${won(s.male.avg)}` },
+      { label: "여성", value: s.female.avg, color: "var(--female)", valText: `${eok(s.female.avg)} <em>${ppl(s.female.people)}</em>`, tip: `<b>여성</b> ${won(s.female.avg)}` },
+      { label: co.name + " 전체", value: s.all.avg, color: "var(--accent)", sel: true, valText: eok(s.all.avg), tip: `<b>${esc(co.name)}</b> ${won(s.all.avg)}` },
+    ];
+    if (ind && ind.n) benchItems.push({ label: co.industry + " 평균", value: ind.avgWeighted, color: "var(--bench)", valText: `${eok(ind.avgWeighted)} <em>${ind.n}곳</em>`, tip: `<b>${esc(co.industry)}</b> 인원 가중 평균 ${won(ind.avgWeighted)}<br>수록 ${ind.n}곳 · ${ppl(ind.people)}` });
+    benchItems.push({ label: "수록 기업 전체", value: allStats.avgWeighted, color: "var(--bench)", valText: `${eok(allStats.avgWeighted)} <em>${allStats.n}곳</em>`, tip: `수록 ${allStats.n}곳 인원 가중 평균 ${won(allStats.avgWeighted)}` });
+
+    const row = (label, g, cls = "") => `<tr class="${cls}"><td>${label}</td><td>${g.regular.toLocaleString()}</td><td>${g.contract.toLocaleString()}</td>
+      ${other ? `<td>${g.other.toLocaleString()}</td>` : ""}<td>${g.people.toLocaleString()}</td><td>${pct(g.people ? g.contract / g.people : null, 1)}</td>
+      <td>${yrs(g.tenure)}</td><td>${won(g.avg)}${g.derived ? " *" : ""}</td><td>${big(g.total)}</td></tr>`;
+    const empTable = `<div class="table-wrap"><table class="tbl">
+      <thead><tr><th>구분</th><th>정규직</th><th>계약직</th>${other ? "<th>단시간 등(별도)</th>" : ""}<th>합계</th><th>계약직 비율</th><th>평균 근속</th><th>1인 평균 급여</th><th>연간 급여 총액</th></tr></thead>
+      <tbody>${row("남성", s.male)}${row("여성", s.female)}${row("전체", s.all, "total")}</tbody></table></div>`;
+
+    let divHtml = "";
+    if (s.divisions.length) {
+      const hasPay = s.divisions.some((d) => d.all.avg);
+      divHtml = `<div class="panel"><h2>사업부문별 <small>${hasPay ? "" : "이 회사는 부문별 급여를 공시하지 않습니다"}</small></h2>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>부문</th><th>인원</th><th>정규직</th><th>계약직</th><th>평균 근속</th><th>남성 평균</th><th>여성 평균</th><th>부문 평균</th></tr></thead>
+        <tbody>${s.divisions.map((d) => `<tr><td>${esc(d.name)}</td><td>${d.all.people.toLocaleString()}</td><td>${d.all.regular.toLocaleString()}</td><td>${d.all.contract.toLocaleString()}</td>
+          <td>${yrs(d.all.tenure)}</td><td>${eok(d.male.avg)}</td><td>${eok(d.female.avg)}</td><td>${eok(d.all.avg)}</td></tr>`).join("")}</tbody></table></div></div>`;
+    }
+
+    let trend = "";
+    if (co.source === "live" && co.years.length) {
+      const ys = co.years;
+      const v = (f) => Object.fromEntries(ys.map((y) => [y, f(co.series[y].s)]));
+      const chart = ys.length > 1 ? lines(ys, [
+        { name: "남성", color: "var(--male)", values: v((x) => x.male.avg) },
+        { name: "전체", color: "var(--s3)", values: v((x) => x.all.avg) },
+        { name: "여성", color: "var(--female)", values: v((x) => x.female.avg) },
+      ], { aria: co.name + " 연도별 1인 평균 급여" }) : `<p class="hint">조회된 연도가 하나뿐이라 추이를 그릴 수 없습니다.</p>`;
+      trend = `<div class="panel"><h2>연도별 추이 <small>DART 실시간 · 사업보고서 기준</small></h2>
+        <div class="legend"><span><i style="background:var(--male)"></i>남성</span><span><i style="background:var(--s3)"></i>전체</span><span><i style="background:var(--female)"></i>여성</span></div>
+        ${chart}
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>사업연도</th><th>전체 평균</th><th>전년 대비</th><th>남성</th><th>여성</th><th>직원 수</th><th>평균 근속</th><th>공시</th></tr></thead><tbody>
+        ${ys.map((y, i) => { const x = co.series[y].s; const p = i ? co.series[ys[i - 1]].s.all.avg : null;
+          return `<tr><td>FY${y}</td><td>${won(x.all.avg)}</td><td>${p ? diffPct(x.all.avg, p) : "-"}</td><td>${eok(x.male.avg)}</td><td>${eok(x.female.avg)}</td><td>${ppl(x.all.people)}</td><td>${yrs(x.all.tenure)}</td>
+          <td><a href="${DART_VIEW + co.series[y].rcept_no}" target="_blank" rel="noopener">원문</a></td></tr>`; }).join("")}
+        </tbody></table></div></div>`;
+    }
+
+    const peerHtml = peers.length ? `<div class="panel"><h2>${esc(co.industry)} 업권 내 비교 <small>FY${SNAP.fiscal_year} 수록 기업${co.industryGuess ? " · 업종코드로 추정한 업권" : ""}</small></h2>
+      ${hbars(peers.concat(!byKey.has(co.key) && co.year === SNAP.fiscal_year ? [co] : [])
+        .sort((a, b) => b.s.all.avg - a.s.all.avg)
+        .map((c) => ({ label: c.name, key: c.key === co.key ? null : c.key, value: c.s.all.avg, sel: c.key === co.key, color: c.key === co.key ? "var(--accent)" : "var(--bench)",
+          valText: `${eok(c.s.all.avg)} <em>근속 ${yrs(c.s.all.tenure)}</em>`, tip: `<b>${esc(c.name)}</b><br>평균 ${won(c.s.all.avg)}<br>남 ${eok(c.s.male.avg)} · 여 ${eok(c.s.female.avg)}<br>직원 ${ppl(c.s.all.people)}` })),
+        { ref: ind && ind.avgWeighted ? { value: ind.avgWeighted, tip: `업권 인원 가중 평균 ${won(ind.avgWeighted)}` } : null })}
+      <div class="legend" style="margin-top:10px"><span><i class="dash"></i>업권 인원 가중 평균 ${eok(ind && ind.avgWeighted)}</span>${rInd ? `<span>업권 내 ${rInd.of}곳 중 ${rInd.rank}위</span>` : ""}</div></div>` : "";
+
+    const notes = [];
+    notes.push(`<b>계산 방식</b> · 성별 값은 ${esc(s.method)}입니다. 회사 전체 평균은 남녀 평균을 인원으로 가중해 계산했습니다(사업보고서 본문의 전체 평균과 수십만~수백만 원 다를 수 있습니다).`);
+    if (s.derived) notes.push(`<b>*</b> 1인 평균 급여를 공시하지 않아 연간 급여 총액 ÷ 인원으로 계산했습니다(평균 인원이 아니라 기말 인원 기준이라 실제보다 조금 낮거나 높을 수 있습니다).`);
+    if (other) notes.push(`<b>단시간 등(별도)</b> · 이 회사는 단시간 근로자를 정규직·계약직과 따로 적어, 합계가 두 값의 합보다 큽니다.`);
+    if (co.note) notes.push(`<b>참고</b> · ${esc(co.note)}`);
+    if (co.errors && co.errors.length) notes.push(`<span class="error">일부 연도 조회 실패: ${esc(co.errors.join(" / "))}</span>`);
+
+    return `
+      <div class="co-head">
+        <h2>${esc(co.name)}</h2>
+        <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>
+          ${co.source === "live" ? `<span class="badge live">DART 실시간</span>` : `<span class="badge">스냅샷</span>`}</div>
+        <div class="acts">${co.rcept_no ? `<a class="btn small" href="${DART_VIEW + co.rcept_no}" target="_blank" rel="noopener">DART 원문 보기</a>` : ""}<button class="btn small primary" id="addCmp" type="button">비교에 추가</button></div>
+      </div>
+      ${tiles}
+      <div class="stack">
+        <div class="grid2">
+          <div class="panel"><h2>성별·벤치마크 1인 평균 급여</h2>
+            <div class="legend"><span><i style="background:var(--male)"></i>남성</span><span><i style="background:var(--female)"></i>여성</span><span><i style="background:var(--accent)"></i>회사 전체</span><span><i style="background:var(--bench)"></i>비교 기준</span></div>
+            ${hbars(benchItems)}</div>
+          <div class="panel"><h2>고용형태별 인원</h2>
+            <p class="hint">DART는 고용형태(정규직·계약직)별 급여는 공시하지 않습니다. 인원과 비율만 보여 드립니다.</p>
+            ${hbars([
+              { label: "남성 정규직", value: s.male.regular, color: "var(--male)", valText: ppl(s.male.regular), tip: `남성 정규직 ${ppl(s.male.regular)}` },
+              { label: "남성 계약직", value: s.male.contract, color: "var(--male)", valText: ppl(s.male.contract), tip: `남성 계약직 ${ppl(s.male.contract)}` },
+              { label: "여성 정규직", value: s.female.regular, color: "var(--female)", valText: ppl(s.female.regular), tip: `여성 정규직 ${ppl(s.female.regular)}` },
+              { label: "여성 계약직", value: s.female.contract, color: "var(--female)", valText: ppl(s.female.contract), tip: `여성 계약직 ${ppl(s.female.contract)}` },
+            ])}</div>
+        </div>
+        <div class="panel"><h2>성별 × 고용형태 상세 <small>${yearTxt} 「직원 등 현황」</small></h2>${empTable}
+          <div class="note">${notes.join("<br>")}</div></div>
+        ${trend}
+        ${divHtml}
+        ${peerHtml}
+      </div>`;
+  }
+
+  // ------------------------------------------------------------ 기업 비교
+  const METRICS = [
+    { k: "avg", t: "1인 평균 급여", f: (s) => s.all.avg, fmt: eok, long: won, hi: true },
+    { k: "male", t: "남성 평균", f: (s) => s.male.avg, fmt: eok, long: won, hi: true },
+    { k: "female", t: "여성 평균", f: (s) => s.female.avg, fmt: eok, long: won, hi: true },
+    { k: "gap", t: "남녀 격차", f: (s) => s.gap, fmt: (v) => pct(v, 1), long: (v) => pct(v, 1), hi: false },
+    { k: "tenure", t: "평균 근속", f: (s) => s.all.tenure, fmt: yrs, long: yrs, hi: true },
+    { k: "people", t: "직원 수", f: (s) => s.all.people, fmt: ppl, long: ppl, hi: true },
+    { k: "contract", t: "계약직 비율", f: (s) => s.contractRatio, fmt: (v) => pct(v, 1), long: (v) => pct(v, 1), hi: false },
+    { k: "femaleRatio", t: "여성 비율", f: (s) => s.femaleRatio, fmt: (v) => pct(v, 0), long: (v) => pct(v, 1), hi: null },
+    { k: "payroll", t: "연간 급여 총액", f: (s) => s.all.total, fmt: big, long: big, hi: true },
+  ];
+  let cmpMetric = "avg";
+  bindSearch($("#cq"), $("#csuggest"), async (key, name) => {
+    if (state.compare.includes(key)) return;
+    if (state.compare.length >= 5) state.compare.shift();
+    if (!byKey.has(key) && state.live && !liveCos.has(key)) {
+      $("#cmpBody").innerHTML = `<div class="loading">DART에서 ${esc(name)} 공시를 불러오는 중…</div>`;
+      try { await loadLive(key, name); } catch (e) { $("#cmpBody").innerHTML = `<div class="panel error">${esc(e.message)}</div>`; return; }
+    }
+    state.compare.push(key); saveCompare(); renderCompare();
+  });
+  $("#cmpClear").addEventListener("click", () => { state.compare = []; saveCompare(); renderCompare(); });
+  const PRESETS = [
+    ["반도체·전자", ["삼성전자", "SK하이닉스", "LG전자", "삼성전기"]],
+    ["5대 은행", ["KB국민은행", "신한은행", "하나은행", "우리은행", "IBK기업은행"]],
+    ["네카라 + α", ["NAVER", "카카오", "크래프톤", "엔씨소프트", "삼성에스디에스"]],
+    ["통신 3사", ["SK텔레콤", "KT", "LG유플러스"]],
+    ["증권 5사", ["한국투자증권", "NH투자증권", "삼성증권", "미래에셋증권", "키움증권"]],
+    ["자동차", ["현대자동차", "기아", "현대모비스"]],
+  ];
+  $("#cmpPresets").innerHTML = PRESETS.map((p, i) => `<button class="chip" data-preset="${i}">${esc(p[0])}</button>`).join("");
+  $("#cmpPresets").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-preset]");
+    if (!b) return;
+    state.compare = PRESETS[+b.dataset.preset][1].map((n) => companies.find((c) => c.name === n)).filter(Boolean).map((c) => c.key).slice(0, 5);
+    saveCompare(); renderCompare();
+  });
+
+  function renderCompare() {
+    const cos = state.compare.map(getCo).filter((c) => c && c.s);
+    $("#cmpChips").innerHTML = cos.map((c, i) => `<button class="chip" data-rm="${c.key}" title="빼기"><i class="sw" style="background:${SERIES[i]}"></i>${esc(c.name)}<span class="x">×</span></button>`).join("");
+    $$("#cmpChips [data-rm]").forEach((b) => b.addEventListener("click", () => {
+      state.compare = state.compare.filter((k) => k !== b.dataset.rm); saveCompare(); renderCompare();
+    }));
+    const body = $("#cmpBody");
+    if (cos.length < 2) {
+      body.innerHTML = `<div class="panel empty-state"><strong>비교할 기업을 2곳 이상 고르세요</strong>위에서 검색하거나 예시 묶음을 눌러 보세요.</div>`;
+      return;
+    }
+    const M = METRICS.find((m) => m.k === cmpMetric);
+    const years = new Set(cos.map((c) => c.year));
+    const chart = hbars(cos.map((c, i) => ({
+      label: c.name, key: c.key, value: M.f(c.s), color: SERIES[i], valText: M.fmt(M.f(c.s)),
+      tip: `<b>${esc(c.name)}</b> · FY${c.year}<br>${M.t} ${M.long(M.f(c.s))}`,
+    })));
+    const sexChart = `<div class="legend"><span><i style="background:var(--male)"></i>남성</span><span><i style="background:var(--female)"></i>여성</span></div>
+      <div class="hbars pair">${cos.map((c) => {
+        const mx = Math.max(...cos.flatMap((x) => [x.s.male.avg || 0, x.s.female.avg || 0]));
+        return `<div class="lab click" data-go="${c.key}">${esc(c.name)}</div>
+          <div class="hb" style="display:contents"><div class="plot" data-tip="<b>${esc(c.name)}</b> 남성 ${won(c.s.male.avg)}"><div class="bar" style="width:${(c.s.male.avg / mx) * 100}%;background:var(--male)"></div></div><div class="val">${eok(c.s.male.avg)}</div>
+          <div class="plot" data-tip="<b>${esc(c.name)}</b> 여성 ${won(c.s.female.avg)}"><div class="bar" style="width:${(c.s.female.avg / mx) * 100}%;background:var(--female)"></div></div><div class="val">${eok(c.s.female.avg)} <em>격차 ${pct(c.s.gap, 0)}</em></div></div>`; }).join("")}</div>`;
+
+    const best = (m) => {
+      if (m.hi === null) return null;
+      const vals = cos.map((c) => m.f(c.s)).filter((v) => v !== null && v !== undefined);
+      return m.hi ? Math.max(...vals) : Math.min(...vals);
+    };
+    const table = `<div class="table-wrap"><table class="tbl"><thead><tr><th>항목</th>${cos.map((c, i) => `<th><i class="sw-dot" style="background:${SERIES[i]}"></i> ${esc(c.name)}</th>`).join("")}</tr></thead><tbody>
+      <tr><td>업권</td>${cos.map((c) => `<td>${esc(c.industry || "-")}</td>`).join("")}</tr>
+      <tr><td>기준 연도</td>${cos.map((c) => `<td>FY${c.year}</td>`).join("")}</tr>
+      ${METRICS.map((m) => { const b = best(m); return `<tr><td>${m.t}</td>${cos.map((c) => { const v = m.f(c.s); return `<td class="${v === b && b !== null ? "best" : ""}">${m.fmt(v)}</td>`; }).join("")}</tr>`; }).join("")}
+      <tr><td>남성 근속</td>${cos.map((c) => `<td>${yrs(c.s.male.tenure)}</td>`).join("")}</tr>
+      <tr><td>여성 근속</td>${cos.map((c) => `<td>${yrs(c.s.female.tenure)}</td>`).join("")}</tr>
+      <tr><td>업권 평균 대비</td>${cos.map((c) => { const i = c.industry && indStats.get(c.industry); return `<td>${i ? diffPct(c.s.all.avg, i.avgWeighted) : "-"}</td>`; }).join("")}</tr>
+      <tr><td>공시 원문</td>${cos.map((c) => `<td>${c.rcept_no ? `<a href="${DART_VIEW + c.rcept_no}" target="_blank" rel="noopener">DART</a>` : "-"}</td>`).join("")}</tr>
+    </tbody></table></div>`;
+
+    body.innerHTML = `
+      <div class="panel">
+        <div class="row-between wrap"><h2>${M.t}</h2>
+          <div class="seg" id="cmpMetric">${METRICS.map((m) => `<button data-v="${m.k}" class="${m.k === cmpMetric ? "on" : ""}">${m.t}</button>`).join("")}</div></div>
+        ${years.size > 1 ? `<p class="hint">기업마다 기준 연도가 달라 비교에 주의하세요: ${[...years].map((y) => "FY" + y).join(", ")}</p>` : `<p class="hint">FY${[...years][0]} 사업보고서 기준</p>`}
+        ${chart}
+      </div>
+      <div class="grid2" style="margin-bottom:16px">
+        <div class="panel"><h2>성별 1인 평균 급여</h2>${sexChart}</div>
+        <div class="panel"><h2>평균 근속 vs 급여</h2>
+          <p class="hint">근속이 길수록 급여가 높아지는 경향이 있어, 근속 1년당 급여로도 함께 보면 공정합니다.</p>
+          ${hbars(cos.map((c, i) => ({ label: c.name, key: c.key, value: c.s.all.avg / c.s.all.tenure, color: SERIES[i],
+            valText: `${man(c.s.all.avg / c.s.all.tenure)} 원/년 <em>근속 ${yrs(c.s.all.tenure)}</em>`, tip: `<b>${esc(c.name)}</b><br>평균 ${won(c.s.all.avg)} ÷ 근속 ${yrs(c.s.all.tenure)}` })))}
+          <p class="hint" style="margin-top:8px">근속 1년당 급여 = 1인 평균 급여 ÷ 평균 근속연수 (참고 지표)</p></div>
+      </div>
+      <div class="panel"><h2>전체 항목 비교 <small>굵은 파란 글씨가 가장 좋은 값</small></h2>${table}</div>`;
+    $$("#cmpMetric button").forEach((b) => b.addEventListener("click", () => { cmpMetric = b.dataset.v; renderCompare(); }));
+  }
+
+  // ------------------------------------------------------------ 업권별 통계
+  $$("#indBasis button").forEach((b) => b.addEventListener("click", () => {
+    $$("#indBasis button").forEach((x) => x.classList.toggle("on", x === b));
+    state.indBasis = b.dataset.v; renderIndustry();
+  }));
+  function renderIndustry() {
+    const k = state.indBasis;
+    const label = { avgWeighted: "인원 가중 평균", avgSimple: "기업 단순평균", male: "남성 인원 가중 평균", female: "여성 인원 가중 평균" }[k];
+    $("#indHint").innerHTML = `FY${SNAP.fiscal_year} 수록 기업 ${companies.length}곳 · ${label}. <b>인원 가중</b>은 직원 한 명이 받는 평균에 가깝고, <b>단순평균</b>은 회사마다 같은 무게로 셉니다. 기업 수가 적은 업권(1~2곳)은 해당 기업 값에 가깝습니다.`;
+    const rows = industries.map((i) => ({ i, st: indStats.get(i) })).sort((a, b) => b.st[k] - a.st[k]);
+    $("#indChart").innerHTML = hbars(rows.map((r) => ({
+      label: r.i, value: r.st[k], color: k === "male" ? "var(--male)" : k === "female" ? "var(--female)" : "var(--accent)",
+      valText: `${eok(r.st[k])} <em>${r.st.n}곳</em>`,
+      tip: `<b>${esc(r.i)}</b> (${r.st.n}곳, ${ppl(r.st.people)})<br>인원 가중 ${won(r.st.avgWeighted)}<br>단순평균 ${won(r.st.avgSimple)}<br>남 ${eok(r.st.male)} · 여 ${eok(r.st.female)}<br>최고 ${esc(r.st.max.name)} ${eok(r.st.max.s.all.avg)}`,
+    })), { ref: { value: allStats[k], tip: `수록 기업 전체 ${label} ${won(allStats[k])}` } }) +
+      `<div class="legend" style="margin-top:10px"><span><i class="dash"></i>수록 기업 전체 ${eok(allStats[k])}</span></div>`;
+
+    const head = `<thead><tr><th>업권</th><th>기업 수</th><th>직원 수</th><th>인원 가중 평균</th><th>단순평균</th><th>남성</th><th>여성</th><th>남녀 격차</th><th>평균 근속</th><th>계약직 비율</th><th>최고 기업</th></tr></thead>`;
+    let body = "";
+    for (const r of rows) {
+      const st = r.st, open = state.indOpen.has(r.i);
+      body += `<tr class="click" data-ind="${esc(r.i)}"><td>${open ? "▾" : "▸"} ${esc(r.i)}</td><td>${st.n}</td><td>${st.people.toLocaleString()}</td><td><b>${eok(st.avgWeighted)}</b></td><td>${eok(st.avgSimple)}</td>
+        <td>${eok(st.male)}</td><td>${eok(st.female)}</td><td>${pct(st.gap, 0)}</td><td>${yrs(st.tenure)}</td><td>${pct(st.contractRatio, 1)}</td><td>${esc(st.max.name)}</td></tr>`;
+      if (open) {
+        companies.filter((c) => c.industry === r.i).sort((a, b) => b.s.all.avg - a.s.all.avg).forEach((c) => {
+          body += `<tr class="sub"><td><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a></td><td></td><td>${c.s.all.people.toLocaleString()}</td><td>${eok(c.s.all.avg)}</td><td></td>
+            <td>${eok(c.s.male.avg)}</td><td>${eok(c.s.female.avg)}</td><td>${pct(c.s.gap, 0)}</td><td>${yrs(c.s.all.tenure)}</td><td>${pct(c.s.contractRatio, 1)}</td><td>${diffPct(c.s.all.avg, st.avgWeighted)}</td></tr>`;
+        });
+      }
+    }
+    body += `<tr class="total"><td>수록 기업 전체</td><td>${allStats.n}</td><td>${allStats.people.toLocaleString()}</td><td>${eok(allStats.avgWeighted)}</td><td>${eok(allStats.avgSimple)}</td><td>${eok(allStats.male)}</td><td>${eok(allStats.female)}</td><td>${pct(allStats.gap, 0)}</td><td>${yrs(allStats.tenure)}</td><td>${pct(allStats.contractRatio, 1)}</td><td>${esc(allStats.max.name)}</td></tr>`;
+    $("#indTable").innerHTML = head + "<tbody>" + body + "</tbody>";
+    $$("#indTable tr[data-ind]").forEach((tr) => tr.addEventListener("click", () => {
+      const i = tr.dataset.ind;
+      state.indOpen.has(i) ? state.indOpen.delete(i) : state.indOpen.add(i);
+      renderIndustry();
+    }));
+  }
+
+  // ------------------------------------------------------------ 전체 순위
+  $("#fInd").innerHTML = `<option value="">전체 업권</option>` + industries.map((i) => `<option>${esc(i)}</option>`).join("");
+  ["#fInd", "#fSex", "#fTen", "#fPeople"].forEach((id) => $(id).addEventListener("change", renderRanking));
+  function renderRanking() {
+    const ind = $("#fInd").value, sex = $("#fSex").value, ten = $("#fTen").value, minP = +$("#fPeople").value;
+    const [t0, t1] = ten ? ten.split("-").map(Number) : [0, 99];
+    const g = (c) => c.s[sex];
+    const pass = (c) => (!ind || c.industry === ind) && g(c).tenure !== null && g(c).tenure >= t0 && g(c).tenure < t1 && c.s.all.people >= minP;
+    const sel = companies.filter(pass);
+    const sexT = { all: "전체", male: "남성", female: "여성" }[sex];
+    $("#scHint").textContent = `${sexT} 기준 · 조건에 맞는 ${sel.length}곳을 파란 점으로 표시 · 점을 누르면 상세`;
+    $("#scatter").innerHTML = scatter(companies.map((c) => ({
+      x: g(c).tenure, y: g(c).avg, key: c.key, label: c.name, on: pass(c),
+      tip: `<b>${esc(c.name)}</b> · ${esc(c.industry)}<br>${sexT} 평균 ${won(g(c).avg)}<br>근속 ${yrs(g(c).tenure)} · 직원 ${ppl(g(c).people)}`,
+    })).filter((p) => p.x !== null && p.y), { aria: "평균 근속과 1인 평균 급여 산점도", labelTop: 8 });
+
+    const cols = [
+      { k: "avg", t: sexT + " 평균 급여", f: (c) => g(c).avg, fmt: eok },
+      { k: "gap", t: "남녀 격차", f: (c) => c.s.gap, fmt: (v) => pct(v, 0) },
+      { k: "tenure", t: "평균 근속", f: (c) => g(c).tenure, fmt: yrs },
+      { k: "perYear", t: "근속 1년당", f: (c) => g(c).avg / g(c).tenure, fmt: (v) => man(v) },
+      { k: "people", t: "직원 수", f: (c) => g(c).people, fmt: (v) => v.toLocaleString() },
+      { k: "contract", t: "계약직 비율", f: (c) => (g(c).people ? g(c).contract / g(c).people : null), fmt: (v) => pct(v, 1) },
+      { k: "female", t: "여성 비율", f: (c) => c.s.femaleRatio, fmt: (v) => pct(v, 0) },
+      { k: "vsInd", t: "업권 평균 대비", f: (c) => c.s.all.avg / indStats.get(c.industry).avgWeighted - 1, fmt: (v) => `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%</span>` },
+    ];
+    const S = state.rankSort, col = cols.find((c) => c.k === S.key) || cols[0];
+    const rows = [...sel].sort((a, b) => ((col.f(a) ?? -Infinity) - (col.f(b) ?? -Infinity)) * S.dir);
+    $("#rankTable").innerHTML = `<thead><tr><th class="rk">#</th><th class="l">기업</th><th class="l">업권</th>${cols.map((c) => `<th class="sort${c.k === S.key ? " on" : ""}" data-k="${c.k}">${c.t}${c.k === S.key ? (S.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((c, i) => `<tr><td class="rk">${i + 1}</td><td class="l"><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a></td><td class="l muted">${esc(c.industry)}</td>${cols.map((x) => `<td>${x.fmt(x.f(c))}</td>`).join("")}</tr>`).join("") ||
+      `<tr><td colspan="${cols.length + 3}" class="muted" style="text-align:center;padding:24px">조건에 맞는 기업이 없습니다</td></tr>`}</tbody>`;
+    $$("#rankTable th.sort").forEach((th) => th.addEventListener("click", () => {
+      state.rankSort = { key: th.dataset.k, dir: S.key === th.dataset.k ? -S.dir : -1 };
+      renderRanking();
+    }));
+  }
+
+  // ------------------------------------------------------------ 데이터 기준
+  function renderAbout() {
+    $("#view-about").innerHTML = `
+      <div class="panel"><h2>어디서 가져온 숫자인가요?</h2>
+        <p>모든 값은 <b>금융감독원 전자공시시스템(DART)</b>에 회사가 직접 제출한 <b>사업보고서 「직원 등 현황」</b>(OpenDART <code>empSttus</code>)입니다.
+        자본시장법에 따라 공시하는 법정 숫자라서, 익명 게시판이나 설문보다 정확합니다. 기업 상세 화면의 <b>DART 원문 보기</b>로 언제든 원문과 대조할 수 있습니다.</p>
+        <ul>
+          <li>스냅샷: FY${SNAP.fiscal_year} 사업보고서, ${companies.length}개 기업, ${SNAP.collected} 수집 (정정 공시가 있으면 최신 정정본 기준)</li>
+          <li>실시간 조회(<code>server.py</code> + OpenDART 인증키): 사업보고서를 내는 모든 회사, 최근 5개 사업연도</li>
+        </ul></div>
+      <div class="panel"><h2>항목 정의</h2>
+        <ul>
+          <li><b>1인 평균 급여</b> · 회사가 공시한 연간 급여 총액 ÷ 평균 인원입니다. 상여·성과급이 포함되고, 퇴직금과 등기임원 보수는 빠집니다. 회사마다 계산법(중도 입·퇴사자 처리)이 조금씩 다릅니다.</li>
+          <li><b>남성/여성</b> · 회사가 성별로 공시한 값 그대로입니다. 사업부문별로만 공시하면 부문 값을 인원으로 가중해 합쳤습니다.</li>
+          <li><b>회사 전체 평균</b> · 남녀 평균을 인원으로 가중해 계산합니다. 사업보고서 본문의 전체 평균과 약간 다를 수 있습니다.</li>
+          <li><b>정규직·계약직</b> · '기간의 정함이 없는 근로자'와 '기간제 근로자' 인원입니다. <b>DART는 고용형태별 급여를 공시하지 않아</b> 인원과 비율만 보여 드립니다.</li>
+          <li><b>평균 근속</b> · 공시값입니다("6년 4개월"처럼 적은 값은 6.3년으로 바꿨습니다). 분할·합병으로 새로 생긴 법인은 짧게 나올 수 있습니다.</li>
+          <li><b>남녀 격차</b> · (남성 평균 − 여성 평균) ÷ 남성 평균입니다. 직무·직급·근속 구성 차이가 섞여 있어, 같은 일을 하는 사람끼리의 임금 차이와는 다릅니다.</li>
+          <li><b>업권 평균</b> · 이 앱이 업권을 직접 분류한 수록 기업들의 평균입니다. 인원 가중(직원 한 명 기준)과 단순평균(회사 한 곳 기준)을 함께 보여 줍니다.</li>
+        </ul></div>
+      <div class="panel"><h2>주의할 점</h2>
+        <ul>
+          <li>본사(개별 법인) 기준입니다. 자회사와 해외법인은 빠집니다. 지주회사는 지주 본사 인력만 들어갑니다.</li>
+          <li>평균이라 직급·직무별 연봉, 신입 초봉은 알 수 없습니다. 고연봉 임원급 미등기임원이 직원에 포함되는 회사도 있습니다.</li>
+          <li>금액을 천원·백만원 단위로 적은 회사가 있어 원 단위로 자동 변환합니다. 변환 규칙은 <code>calc.js</code>에 있습니다.</li>
+          <li>블라인드 같은 익명 앱의 연봉 글은 로그인이 필요하고 자동 수집이 약관상 금지되어 있습니다. 또 표본이 치우친 자기 신고 값이라 정확도 기준에 맞지 않아 쓰지 않았습니다.</li>
+        </ul></div>`;
+  }
+
+  // ------------------------------------------------------------ 시작
+  $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · 스냅샷 FY${SNAP.fiscal_year} (${SNAP.collected} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.`;
+  const [hv, hk] = location.hash.replace("#", "").split("/");
+  if (hv && ["lookup", "compare", "industry", "ranking", "about"].includes(hv)) setView(hv);
+  showCompany(hk && /^\d{8}$/.test(hk) ? hk : "00126380");
+  checkServer().then(() => { if (state.live && state.current) showCompany(state.current); });
+})();

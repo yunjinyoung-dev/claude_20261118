@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>연봉 인사이트</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23257de0'/%3E%3Crect x='7' y='16' width='4' height='9' rx='1.5' fill='white'/%3E%3Crect x='14' y='11' width='4' height='14' rx='1.5' fill='white'/%3E%3Crect x='21' y='6' width='4' height='19' rx='1.5' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>연봉 인사이트</h1>
+        <p class="sub">DART 사업보고서 공시값으로 보는 기업 연봉</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="화면">
+      <button role="tab" data-view="lookup" aria-selected="true">기업 조회</button>
+      <button role="tab" data-view="compare">기업 비교</button>
+      <button role="tab" data-view="industry">업권별 통계</button>
+      <button role="tab" data-view="ranking">전체 순위</button>
+      <button role="tab" data-view="about">데이터 기준</button>
+    </nav>
+    <button class="live-btn" id="liveBtn" type="button" title="OpenDART 실시간 조회"><span class="dot"></span><span id="liveText">스냅샷</span></button>
+  </header>
+
+  <main>
+    <!-- 기업 조회 -->
+    <section class="view" id="view-lookup">
+      <div class="search-wrap">
+        <label class="search">
+          <span class="sr">기업명 검색</span>
+          <input id="q" type="search" placeholder="기업명 또는 종목코드 (예: 삼성전자, 005930)" autocomplete="off" spellcheck="false">
+        </label>
+        <ul class="suggest" id="suggest" role="listbox" hidden></ul>
+      </div>
+      <div class="chips" id="quick"></div>
+      <div id="detail"></div>
+    </section>
+
+    <!-- 기업 비교 -->
+    <section class="view" id="view-compare" hidden>
+      <div class="panel">
+        <div class="row-between">
+          <h2>기업 비교 <small>최대 5곳</small></h2>
+          <button class="btn ghost small" id="cmpClear" type="button">모두 지우기</button>
+        </div>
+        <div class="search-wrap">
+          <label class="search">
+            <span class="sr">비교할 기업 추가</span>
+            <input id="cq" type="search" placeholder="비교할 기업 추가" autocomplete="off" spellcheck="false">
+          </label>
+          <ul class="suggest" id="csuggest" role="listbox" hidden></ul>
+        </div>
+        <div class="chips" id="cmpChips"></div>
+        <div class="chips presets" id="cmpPresets"></div>
+      </div>
+      <div id="cmpBody"></div>
+    </section>
+
+    <!-- 업권별 통계 -->
+    <section class="view" id="view-industry" hidden>
+      <div class="panel">
+        <div class="row-between wrap">
+          <h2>업권별 평균 연봉</h2>
+          <div class="seg" id="indBasis" role="radiogroup" aria-label="기준">
+            <button data-v="avgWeighted" class="on">인원 가중</button>
+            <button data-v="avgSimple">기업 단순평균</button>
+            <button data-v="male">남성</button>
+            <button data-v="female">여성</button>
+          </div>
+        </div>
+        <p class="hint" id="indHint"></p>
+        <div id="indChart"></div>
+      </div>
+      <div class="panel">
+        <h2>업권별 상세 <small>행을 누르면 소속 기업이 펼쳐집니다</small></h2>
+        <div class="table-wrap"><table class="tbl" id="indTable"></table></div>
+      </div>
+    </section>
+
+    <!-- 전체 순위 -->
+    <section class="view" id="view-ranking" hidden>
+      <div class="panel filters">
+        <label>업권 <select id="fInd"></select></label>
+        <label>성별 기준
+          <select id="fSex"><option value="all">전체</option><option value="male">남성</option><option value="female">여성</option></select>
+        </label>
+        <label>평균 근속
+          <select id="fTen">
+            <option value="">전체</option><option value="0-8">8년 미만</option><option value="8-12">8~12년</option>
+            <option value="12-16">12~16년</option><option value="16-99">16년 이상</option>
+          </select>
+        </label>
+        <label>직원 수
+          <select id="fPeople">
+            <option value="0">전체</option><option value="1000">1천 명 이상</option><option value="5000">5천 명 이상</option><option value="10000">1만 명 이상</option>
+          </select>
+        </label>
+      </div>
+      <div class="panel">
+        <h2>평균 근속 vs 1인 평균 급여 <small id="scHint"></small></h2>
+        <div id="scatter"></div>
+      </div>
+      <div class="panel">
+        <h2>순위 <small>머리글을 누르면 정렬이 바뀝니다</small></h2>
+        <div class="table-wrap"><table class="tbl" id="rankTable"></table></div>
+      </div>
+    </section>
+
+    <!-- 데이터 기준 -->
+    <section class="view prose" id="view-about" hidden></section>
+  </main>
+
+  <footer class="foot" id="foot"></footer>
+
+  <dialog id="keyDlg">
+    <form method="dialog" id="keyForm">
+      <h3>OpenDART 실시간 조회</h3>
+      <p id="keyMsg"></p>
+      <label class="f">인증키 (40자리)
+        <input id="keyInput" type="text" inputmode="latin" autocomplete="off" spellcheck="false" placeholder="opendart.fss.or.kr 에서 무료 발급">
+      </label>
+      <p class="err" id="keyErr"></p>
+      <div class="row-end">
+        <button class="btn ghost" value="cancel" formnovalidate>닫기</button>
+        <button class="btn primary" id="keySave" value="default">연결</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+
+  <script src="data/snapshot.js"></script>
+  <script src="calc.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
