@@ -12,6 +12,17 @@
 `static/index.html` 을 브라우저로 열면 됩니다. 수록된 **49개 기업의 FY2025 스냅샷**으로 모든 화면이 동작합니다.
 GitHub Pages처럼 정적 호스팅에 `static/` 폴더를 올려도 됩니다.
 
+### 아이패드에서 쓰기 (a-Shell)
+밸류 체커와 같은 방식입니다. App Store의 무료 앱 **a-Shell**에서:
+
+```
+curl -L -o si.py https://raw.githubusercontent.com/yunjinyoung-dev/claude_20261118/claude/wonderful-bell-3zn707/salary-insight/si.py
+python3 si.py
+```
+
+그다음 사파리에서 `http://127.0.0.1:8788` 을 엽니다(a-Shell은 화면 분할 등으로 켜 둔 채로).
+다음부터는 `python3 si.py` 만, 새 버전은 `python3 si.py update`. 인증키를 넣으면 아이패드에서도 실시간 조회가 됩니다.
+
 ### 2) 실시간 DART 조회 (모든 공시 기업, 연도별 추이)
 파이썬 3.8 이상만 있으면 됩니다. 설치할 패키지는 없습니다.
 

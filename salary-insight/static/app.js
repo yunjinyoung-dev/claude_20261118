@@ -110,7 +110,16 @@
         "OpenDART(opendart.fss.or.kr) 인증키를 넣으면 사업보고서를 내는 모든 회사의 연봉을 연도별로 조회합니다. 키는 이 컴퓨터의 <code>dart_api_key.txt</code>에만 저장됩니다.";
       $("#keyInput").closest("label").hidden = false; $("#keySave").hidden = false;
     }
-    dlg.showModal();
+    // 구형 사파리(15.4 미만)는 <dialog>를 지원하지 않아 속성으로 엽니다
+    if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  });
+  function closeDlg() {
+    const d = $("#keyDlg");
+    if (typeof d.close === "function") d.close(); else d.removeAttribute("open");
+  }
+  $("#keyForm").addEventListener("click", (e) => {
+    const b = e.target.closest("button[value=cancel]");
+    if (b) { e.preventDefault(); closeDlg(); }
   });
   $("#keyForm").addEventListener("submit", async (e) => {
     if (e.submitter && e.submitter.value === "cancel") return;
@@ -119,7 +128,7 @@
     $("#keySave").disabled = true; $("#keyErr").textContent = "확인 중… (처음 연결 시 회사 목록을 받느라 몇 초 걸립니다)";
     try {
       await api("/api/key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
-      state.live = true; renderLive(); $("#keyDlg").close();
+      state.live = true; renderLive(); closeDlg();
       if (state.current) showCompany(state.current);
     } catch (err) { $("#keyErr").textContent = err.message; }
     finally { $("#keySave").disabled = false; }
