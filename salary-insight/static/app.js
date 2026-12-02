@@ -52,6 +52,8 @@
   const grpStats = new Map(groups.map((g) => [g, Calc.industryStats(companies.filter((c) => c.group === g && eligible(c)))]));
   const allStats = Calc.industryStats(companies.filter(eligible));
   const sizeStats = new Map(sizes.map((z) => [z, Calc.industryStats(companies.filter((c) => c.size === z && eligible(c)))]));
+  const BASIS = `${SNAP.fiscal_year}년 사업보고서(${SNAP.fiscal_year + 1}년 3월 공시) 기준`;
+  const BASIS_SHORT = `${SNAP.fiscal_year}년 사업보고서 기준`;
   const liveCos = new Map(); // corp_code → 실시간으로 불러온 회사 (스냅샷에 없는 회사 포함)
 
   const state = {
@@ -109,15 +111,15 @@
   function renderLive() {
     const b = $("#liveBtn");
     b.classList.toggle("on", state.live);
-    $("#liveText").textContent = state.live ? "DART 실시간" : "스냅샷 FY" + SNAP.fiscal_year;
-    b.title = state.live ? "OpenDART에 연결되어 모든 공시 기업을 연도별로 조회합니다" : "수록된 " + companies.length + "개 기업 스냅샷으로 동작 중 · 눌러서 실시간 조회 설정";
+    $("#liveText").textContent = state.live ? "DART 실시간" : BASIS_SHORT;
+    b.title = state.live ? "OpenDART에 연결되어 모든 공시 기업을 연도별로 조회합니다" : "수록된 " + companies.length + "곳, " + BASIS + " · 눌러서 실시간 조회 설정";
   }
   $("#liveBtn").addEventListener("click", () => {
     const dlg = $("#keyDlg");
     $("#keyErr").textContent = "";
     if (!state.server) {
       $("#keyMsg").innerHTML = "지금은 파일을 직접 열었거나 정적 호스팅으로 실행 중이라 수록된 <b>" + companies.length +
-        "개 기업 스냅샷(FY" + SNAP.fiscal_year + ")</b>만 보여 줍니다.<br><br>모든 공시 기업을 연도별로 조회하려면 폴더의 <code>server.py</code>를 실행하세요 (README 참고). OpenDART 인증키는 무료로 발급됩니다.";
+        "곳(" + BASIS + ")</b>만 보여 줍니다.<br><br>모든 공시 기업을 연도별로 조회하려면 폴더의 <code>server.py</code>를 실행하세요 (README 참고). OpenDART 인증키는 무료로 발급됩니다.";
       $("#keyInput").closest("label").hidden = true; $("#keySave").hidden = true;
     } else {
       $("#keyMsg").innerHTML = state.live ? "연결되어 있습니다. 다른 인증키로 바꾸려면 새로 입력하세요." :
@@ -437,7 +439,7 @@
     const gPeers = co.group ? companies.filter((c) => c.group === co.group) : [];
     const rGrp = pool && gPeers.length > 1 ? rankIn([...gPeers.filter((c) => c.key !== co.key && eligible(c)), co], co, (c) => c.s.all.avg) : null;
     const listed = co.stock_code ? "상장 · " + co.stock_code : "비상장";
-    const yearTxt = "FY" + co.year + " 사업보고서";
+    const yearTxt = co.year + "년 사업보고서";
     const other = s.all.other > 0;
 
     const tiles = `
@@ -521,7 +523,7 @@
       <div class="co-head">
         <h2>${esc(co.name)}</h2>
         <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}${co.group ? `<span class="badge">${esc(co.group)}${co.group.includes("미분류") || co.group.includes("공기업") ? "" : " 계열"}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>${co.size ? `<span class="badge">${esc(sizeLabel(co.size))}</span>` : ""}${small ? `<span class="badge">소규모 법인</span>` : ""}
-          ${co.source === "live" ? `<span class="badge live">DART 실시간</span>` : `<span class="badge">스냅샷</span>`}</div>
+          ${co.source === "live" ? `<span class="badge live">DART 실시간</span>` : `<span class="badge">${SNAP.fiscal_year + 1}년 3월 공시</span>`}</div>
         <div class="acts">${co.rcept_no ? `<a class="btn small" href="${DART_VIEW + co.rcept_no}" target="_blank" rel="noopener">DART 원문 보기</a>` : ""}<button class="btn small primary" id="addCmp" type="button">비교에 추가</button></div>
       </div>
       ${tiles}
@@ -804,7 +806,7 @@
         <p>모든 값은 <b>금융감독원 전자공시시스템(DART)</b>에 회사가 직접 제출한 <b>사업보고서 「직원 등 현황」</b>(OpenDART <code>empSttus</code>)입니다.
         자본시장법에 따라 공시하는 법정 숫자라서, 익명 게시판이나 설문보다 정확합니다. 기업 상세 화면의 <b>DART 원문 보기</b>로 언제든 원문과 대조할 수 있습니다.</p>
         <ul>
-          <li>스냅샷: FY${SNAP.fiscal_year} 사업보고서, ${companies.length}개 기업, ${SNAP.collected} 수집 (정정 공시가 있으면 최신 정정본 기준)</li>
+          <li>수록 데이터: ${BASIS}, ${companies.length.toLocaleString()}곳, ${SNAP.collected} 수집 (정정 공시가 있으면 최신 정정본 기준). 1년 치 급여가 나오는 가장 최근 공시입니다. ${SNAP.fiscal_year + 1}년 반기보고서는 6개월 치 급여라 연봉 비교에 쓰지 않고, 분기보고서는 대부분 직원 현황을 생략합니다.</li>
           <li>범위: 주요 대기업집단의 상장 계열사와, 상장하지 않았지만 사업보고서를 내는 주요 계열사(은행·카드·증권·정유사 등)</li>
           <li>실시간 조회(<code>server.py</code> + OpenDART 인증키): 사업보고서를 내는 모든 회사, 최근 5개 사업연도</li>
         </ul></div>
@@ -832,7 +834,7 @@
   $("#metaInfo").textContent = `수록 ${companies.length.toLocaleString()}곳 · ${SNAP.collected} 수집`;
   $("#metaInfo").title = SNAP.collected.length > 10 ? "DART에서 받아 온 시각(한국시간)" : "DART에서 받아 온 날짜";
   const collectedTxt = SNAP.collected + (SNAP.collected.length > 10 ? " (한국시간)" : "");
-  $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · 스냅샷 FY${SNAP.fiscal_year} (${esc(collectedTxt)} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.` +
+  $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · ${esc(BASIS)} (${esc(collectedTxt)} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.` +
     `<div class="maker">만든 사람: 우주파파</div>`;
   const [hv, hk] = location.hash.replace("#", "").split("/");
   if (hv && ["lookup", "compare", "industry", "ranking", "about"].includes(hv)) setView(hv);
