@@ -258,6 +258,7 @@ def num(s):
 
 
 bulk_path = os.path.join(HERE, "bulk", "collected.json")
+PARTIAL = False
 verify = []
 by_code = {c["corp_code"]: c for c in companies.values()}
 for c in companies.values():
@@ -267,6 +268,7 @@ final = list(companies.values())
 
 if os.path.exists(bulk_path):
     bulk = json.load(open(bulk_path, encoding="utf-8"))
+    PARTIAL = bool(bulk.get("partial"))
     GROUP_RENAME = json.load(open(os.path.join(HERE, "group_rename.json"), encoding="utf-8")) if os.path.exists(os.path.join(HERE, "group_rename.json")) else {}
     final = []
     seen = set()
@@ -276,12 +278,12 @@ if os.path.exists(bulk_path):
         cur = by_code.get(b["corp_code"])
         if cur:
             # 손으로 옮긴 값과 API 원본 대조
-            mine = sorted((r["sexdstn"], r["fo_bbm"].replace(" ", ""), num(r["sm"]), num(r["jan_salary_am"])) for r in cur["rows"])
-            api = sorted((r.get("sexdstn"), str(r.get("fo_bbm") or "").replace(" ", "").replace("\n", ""), num(r.get("sm")), num(r.get("jan_salary_am"))) for r in b["rows"])
-            m_s = sorted((x[0], x[2], x[3]) for x in mine)
-            a_s = sorted((x[0], x[2], x[3]) for x in api)
-            if not set(m_s) <= set(a_s):
-                verify.append(f"{cur['name']}: 수기 {sorted(set(m_s) - set(a_s))} / API {sorted(set(a_s) - set(m_s))[:6]}")
+            mine = ((r["sexdstn"], r["fo_bbm"].replace(" ", ""), num(r["sm"]), num(r["jan_salary_am"])) for r in cur["rows"])
+            api = ((r.get("sexdstn"), str(r.get("fo_bbm") or "").replace(" ", "").replace("\n", ""), num(r.get("sm")), num(r.get("jan_salary_am"))) for r in b["rows"])
+            m_s = {(x[0], x[2], x[3]) for x in mine}
+            a_s = {(x[0], x[2], x[3]) for x in api}
+            if not m_s <= a_s:
+                verify.append(f"{cur['name']}: 수기 {sorted(m_s - a_s, key=str)} / API {sorted(a_s - m_s, key=str)[:6]}")
             c = dict(cur)
             c["rows"] = b["rows"] if cur["name"] not in ("KCC", "태광산업", "에코프로비엠", "삼성E&A") else cur["rows"]
             c["rcept_no"] = b.get("rcept_no") or cur["rcept_no"]
@@ -292,9 +294,12 @@ if os.path.exists(bulk_path):
             g = b.get("group")
             g = GROUP_RENAME.get(g, g) if g else None
             c = {"name": name, "corp_code": b["corp_code"], "stock_code": b.get("stock_code") or "", "rcept_no": b.get("rcept_no"),
-                 "year": bulk["fiscal_year"], "rows": b["rows"], "industry": industry_from_ksic(b.get("induty_code")),
+                 "year": bulk["fiscal_year"], "rows": b["rows"],
+                 "industry": industry_from_ksic(b.get("induty_code")) if b.get("induty_code") else ("분류 중" if PARTIAL else "서비스·기타"),
                  "group": g or ("대기업집단(이름 미확인)" if b.get("big_group_member") else None),
                  "size": size_class({**b, "name": name}), "auto": True}
+            if PARTIAL and c["size"] == "규모 미상":
+                c["size"] = "분류 중"
         c["ksic"] = b.get("induty_code")
         fin = b.get("fin") or {}
         if fin:
@@ -311,7 +316,7 @@ for c in final:
     c["r"] = compact(c.pop("rows"))
     c.pop("curated", None)
 
-INDUSTRIES_ALL = list(INDUSTRY) + [i for i in ("기타 제조",) if i not in INDUSTRY]
+INDUSTRIES_ALL = list(INDUSTRY) + ["기타 제조"] + (["분류 중"] if PARTIAL else [])
 groups_all = list(GROUP) + sorted({c["group"] for c in final if c.get("group") and c["group"] not in GROUP})
 data = {
     "source": "금융감독원 전자공시시스템(DART) 사업보고서 「직원 등 현황」 (OpenDART empSttus)",
@@ -321,7 +326,8 @@ data = {
                   if os.path.exists(bulk_path) else "2026-11-30"),
     "industries": INDUSTRIES_ALL,
     "groups": groups_all,
-    "sizes": ["대기업", "중견기업", "중소기업", "공공기관", "규모 미상"],
+    "sizes": ["대기업", "중견기업", "중소기업", "공공기관", "규모 미상"] + (["분류 중"] if PARTIAL else []),
+    "partial": PARTIAL,
     "small": SMALL,
     "skipped": [l.rstrip("\n").split("\t") for l in open(os.path.join(HERE, "skipped.tsv"), encoding="utf-8") if l.strip()],
     "companies": sorted(final, key=lambda c: (INDUSTRIES_ALL.index(c["industry"]) if c["industry"] in INDUSTRIES_ALL else 99, c["name"])),

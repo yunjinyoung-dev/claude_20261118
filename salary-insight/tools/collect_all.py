@@ -63,6 +63,9 @@ def cache_path(name):
     return os.path.join(CACHE, name)
 
 
+OFFLINE = os.environ.get("OFFLINE") == "1"  # 받아 둔 캐시만으로 결과 파일을 만듭니다(수집 도중 미리 배포할 때)
+
+
 def api_json(endpoint, cache_name=None, keep_013=True, **params):
     """JSON API 호출 + 캐시. 정상(000)과 자료없음(013)만 캐시합니다."""
     if cache_name:
@@ -70,6 +73,8 @@ def api_json(endpoint, cache_name=None, keep_013=True, **params):
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
                 return json.load(f)
+    if OFFLINE:
+        return {"status": "013", "offline_missing": True}
     params["crtfc_key"] = KEY
     raw = http(BASE + endpoint + "?" + urllib.parse.urlencode(params))
     d = json.loads(raw.decode("utf-8"))
@@ -129,13 +134,16 @@ def corp_list():
 
 
 # ---------------------------------------------------------------- 4. 대기업집단
-GROUP_PAT = re.compile(r"기업집단\s*명\s*[:：]\s*([^\s:：]+)")
+# 원문은 "기업집단명 : 삼 성 기업집단 동일인 : …" 처럼 글자 사이를 띄어 쓰기도 해서, '동일인' 앞까지 읽고 공백을 지웁니다
+GROUP_PAT = re.compile(r"기업집단\s*명\s*[:：]\s*(.{1,40}?)\s*(?:기업집단\s*)?동\s*일\s*인")
 
 
 def document_text(rcept_no):
     p = cache_path(f"doc/{rcept_no}.txt")
     if os.path.exists(p):
         return open(p, encoding="utf-8").read()
+    if OFFLINE:
+        return ""
     raw = http(BASE + "document.xml?" + urllib.parse.urlencode({"crtfc_key": KEY, "rcept_no": rcept_no}), timeout=120)
     text = ""
     if raw.startswith(b"PK"):
@@ -178,7 +186,7 @@ def big_groups(year):
 def group_name(rcept_no):
     """공시 원문 첫머리의 '기업집단명 : ○○' 을 읽습니다."""
     m = GROUP_PAT.search(document_text(rcept_no)[:20000])
-    return m.group(1).strip() if m else None
+    return re.sub(r"\s", "", m.group(1)) if m else None
 
 
 # ---------------------------------------------------------------- main
@@ -190,6 +198,8 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="시험용: 앞의 N개 회사만")
     a = ap.parse_args()
     KEY = a.key
+    if not KEY and OFFLINE:
+        KEY = "offline"
     if not KEY:
         sys.exit("OpenDART 인증키가 없습니다. DART_API_KEY 환경변수나 --key 로 주세요.")
     y = a.year
@@ -237,7 +247,8 @@ def main():
     info = {}
     for i, c in enumerate(emp, 1):
         d = api_json("company.json", f"co/{c}.json", corp_code=c)
-        info[c] = {k: d.get(k) for k in ("corp_name", "corp_cls", "stock_code", "induty_code", "acc_mt", "est_dt")}
+        if d.get("status") == "000":
+            info[c] = {k: d.get(k) for k in ("corp_name", "corp_cls", "stock_code", "induty_code", "acc_mt", "est_dt")}
 
     print("6) 매출액·자산총계")
     fin = {}
@@ -266,6 +277,7 @@ def main():
             for c in emp
         ],
         "group_docs": group_docs,
+        "partial": OFFLINE and (len(info) < len(emp) or not fin),
     }
     json.dump(out, open(os.path.join(OUT_DIR, "collected.json"), "w", encoding="utf-8"), ensure_ascii=False)
     print(f"완료: {len(out['companies'])}곳, 요청 {CALLS['n']}건 → tools/bulk/collected.json")

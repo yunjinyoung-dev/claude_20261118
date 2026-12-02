@@ -50,11 +50,29 @@
     const cnt = num(r.cnttk_co) || 0;
     const sm = num(r.sm) ?? rgl + cnt;
     let avg = scaleAvg(num(r.jan_salary_am));
-    const tot = scaleTotal(num(r.fyer_salary_totamt), sm);
-    let derived = false;
+    let tot = scaleTotal(num(r.fyer_salary_totamt), sm);
+    let derived = false, fix = null, suspect = false;
+    // 단위를 1,000배로 적은 공시 (예: 1인 평균 453억 원) → 천 원 단위로 보고 되돌립니다
+    if (avg !== null && avg > 3e9 && (tot === null || (sm > 0 && tot / sm > 3e9))) {
+      avg /= 1000;
+      if (tot !== null) tot /= 1000;
+      fix = "unit";
+    }
     if (avg === null && tot !== null && sm > 0) {
       avg = tot / sm;
       derived = true;
+    } else if (avg !== null && tot !== null && sm > 0) {
+      const ratio = tot / sm / avg;
+      if (ratio > 8 && ratio < 16 && avg < 1.5e7) {
+        // 연간 총액 ÷ 인원이 평균의 약 12배이고 평균이 월급 수준 → 1인 평균을 '월' 기준으로 적은 공시
+        avg = tot / sm;
+        derived = true;
+        fix = "monthly";
+      } else if ((ratio < 0.2 || ratio > 5) && sm >= 10) {
+        // 총액과 평균이 맞지 않음: 평균이 정상 범위면 공시 평균을 믿고(총액 오기), 아니면 단위 불명으로 봅니다
+        if (avg >= 1.5e7 && avg <= 1.5e9) fix = "total";
+        else suspect = true;
+      }
     }
     const sex = String(r.sexdstn || "").includes("여") ? "F" : String(r.sexdstn || "").includes("남") ? "M" : "?";
     return {
@@ -69,6 +87,8 @@
       total: tot,
       avg,
       derived,
+      fix,
+      suspect,
     };
   }
 
@@ -94,6 +114,8 @@
     g.tenure = wavg(rows, "tenure");
     g.avg = wavg(rows, "avg");
     g.derived = rows.some((r) => r.derived);
+    g.fixes = [...new Set(rows.map((r) => r.fix).filter(Boolean))];
+    g.suspect = rows.some((r) => r.suspect);
     g.weighted = rows.length > 1;
     if (!g.hasTotal) g.total = null;
     return g;
@@ -133,6 +155,8 @@
       : [];
 
     const gap = male.avg && female.avg ? (male.avg - female.avg) / male.avg : null;
+    // 공시값을 그대로 믿기 어려운 경우: 단위 불일치, 또는 정상 범위를 벗어난 평균(연 1,800만 원 미만, 15억 원 초과)
+    const suspect = all.suspect || (all.avg !== null && (all.avg < 1.8e7 || (all.avg > 1.5e9 && all.people >= 100)));
     return {
       all, male, female, divisions,
       gap,
@@ -140,6 +164,8 @@
       contractRatio: all.people ? all.contract / all.people : null,
       method: useTotals ? "성별 합계 공시값" : basis.length > 2 ? "사업부문 값을 인원으로 가중" : "성별 공시값",
       derived: all.derived,
+      fixes: all.fixes,
+      suspect,
       rowCount: rows.length,
     };
   }

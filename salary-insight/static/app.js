@@ -47,7 +47,7 @@
   const groups = SNAP.groups || [];
   // 직원 수가 아주 적은 법인(지주회사 본사 등)은 평균이 크게 튀어 업권·그룹 평균과 순위에서 뺍니다
   const SMALL = SNAP.small || 100;
-  const eligible = (c) => c.s.all.people >= SMALL;
+  const eligible = (c) => c.s.all.people >= SMALL && !c.s.suspect;
   const indStats = new Map(industries.map((i) => [i, Calc.industryStats(companies.filter((c) => c.industry === i && eligible(c)))]));
   const grpStats = new Map(groups.map((g) => [g, Calc.industryStats(companies.filter((c) => c.group === g && eligible(c)))]));
   const allStats = Calc.industryStats(companies.filter(eligible));
@@ -430,7 +430,7 @@
     const s = co.s;
     const ind = co.industry ? indStats.get(co.industry) : null;
     const peers = co.industry ? companies.filter((c) => c.industry === co.industry) : [];
-    const small = !eligible(co);
+    const small = !eligible(co);  // 소규모 법인이거나 공시값 확인이 필요한 회사
     const sameYear = co.source === "snapshot" || co.year === SNAP.fiscal_year;
     const pool = sameYear && !small ? [...companies.filter((c) => c.key !== co.key && eligible(c)), co] : null;
     const rAll = pool ? rankIn(pool, co, (c) => c.s.all.avg) : null;
@@ -445,7 +445,7 @@
     const tiles = `
       <div class="tiles">
         <div class="tile hero"><div class="k">1인 평균 급여 (전체)</div><div class="v">${won(s.all.avg)}</div>
-          <div class="d">${small ? `직원 ${SMALL}명 미만이라 순위·평균 비교에서 제외` : rAll ? `수록 기업 ${rAll.of}곳 중 ${rAll.rank}위` : ""}${rGrp ? ` · ${esc(co.group)} 계열 ${rGrp.of}곳 중 ${rGrp.rank}위` : ""}${ind && ind.avgWeighted ? ` · ${esc(co.industry)} 평균 대비 ${diffPct(s.all.avg, ind.avgWeighted)}` : ""}</div></div>
+          <div class="d">${small ? (co.s.suspect ? "공시값 확인이 필요해 순위·평균 비교에서 제외" : `직원 ${SMALL}명 미만이라 순위·평균 비교에서 제외`) : rAll ? `수록 기업 ${rAll.of}곳 중 ${rAll.rank}위` : ""}${rGrp ? ` · ${esc(co.group)} 계열 ${rGrp.of}곳 중 ${rGrp.rank}위` : ""}${ind && ind.avgWeighted ? ` · ${esc(co.industry)} 평균 대비 ${diffPct(s.all.avg, ind.avgWeighted)}` : ""}</div></div>
         <div class="tile"><div class="k"><i class="sw-dot" style="background:var(--male)"></i>남성 평균</div><div class="v">${eok(s.male.avg)}</div><div class="d">${ppl(s.male.people)} · 근속 ${yrs(s.male.tenure)}</div></div>
         <div class="tile"><div class="k"><i class="sw-dot" style="background:var(--female)"></i>여성 평균</div><div class="v">${eok(s.female.avg)}</div><div class="d">${ppl(s.female.people)} · 근속 ${yrs(s.female.tenure)}</div></div>
         <div class="tile"><div class="k">남녀 급여 격차</div><div class="v">${pct(s.gap, 1)}</div><div class="d">여성 평균이 남성보다 ${s.gap !== null ? man(s.male.avg - s.female.avg) + " 원 적음" : "-"}</div></div>
@@ -512,6 +512,10 @@
 
     const notes = [];
     notes.push(`<b>계산 방식</b> · 성별 값은 ${esc(s.method)}입니다. 회사 전체 평균은 남녀 평균을 인원으로 가중해 계산했습니다(사업보고서 본문의 전체 평균과 수십만~수백만 원 다를 수 있습니다).`);
+    if (s.suspect) notes.push(`<span class="error"><b>공시값 확인 필요</b> · 연간 급여 총액과 1인 평균의 단위가 맞지 않거나(외화·단위 표기 불명), 평균이 정상 범위를 벗어납니다. 순위와 평균 계산에서 뺐습니다. DART 원문으로 확인하세요.</span>`);
+    if (s.fixes && s.fixes.includes("monthly")) notes.push(`<b>보정</b> · 이 회사는 1인 평균 급여를 '월 급여'로 적어 공시했습니다(연간 총액 ÷ 인원이 공시 평균의 약 12배). 연간 급여 총액 ÷ 인원으로 연봉을 다시 계산했습니다.`);
+    if (s.fixes && s.fixes.includes("total")) notes.push(`<b>참고</b> · 일부 행의 연간 급여 총액이 1인 평균 × 인원과 크게 다르게 공시돼 있습니다(총액 오기로 보임). 평균 급여는 공시된 1인 평균을 썼고, 연간 급여 총액 합계는 공시값 그대로라 실제와 다를 수 있습니다.`);
+    if (s.fixes && s.fixes.includes("unit")) notes.push(`<b>보정</b> · 공시 금액이 단위를 1,000배로 적은 것으로 보여(1인 평균 수백억 원) 천 원 단위로 보고 되돌렸습니다.`);
     if (s.derived) notes.push(`<b>*</b> 1인 평균 급여를 공시하지 않아 연간 급여 총액 ÷ 인원으로 계산했습니다(평균 인원이 아니라 기말 인원 기준이라 실제보다 조금 낮거나 높을 수 있습니다).`);
     if (other) notes.push(`<b>단시간 등(별도)</b> · 이 회사는 단시간 근로자를 정규직·계약직과 따로 적어, 합계가 두 값의 합보다 큽니다.`);
     if (co.note) notes.push(`<b>참고</b> · ${esc(co.note)}`);
@@ -522,7 +526,7 @@
     return `
       <div class="co-head">
         <h2>${esc(co.name)}</h2>
-        <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}${co.group ? `<span class="badge">${esc(co.group)}${co.group.includes("미분류") || co.group.includes("공기업") ? "" : " 계열"}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>${co.size ? `<span class="badge">${esc(sizeLabel(co.size))}</span>` : ""}${small ? `<span class="badge">소규모 법인</span>` : ""}
+        <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}${co.group ? `<span class="badge">${esc(co.group)}${co.group.includes("미분류") || co.group.includes("공기업") ? "" : " 계열"}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>${co.size ? `<span class="badge">${esc(sizeLabel(co.size))}</span>` : ""}${small ? `<span class="badge">${co.s.suspect ? "공시값 확인 필요" : "소규모 법인"}</span>` : ""}
           ${co.source === "live" ? `<span class="badge live">DART 실시간</span>` : `<span class="badge">${SNAP.fiscal_year + 1}년 3월 공시</span>`}</div>
         <div class="acts">${co.rcept_no ? `<a class="btn small" href="${DART_VIEW + co.rcept_no}" target="_blank" rel="noopener">DART 원문 보기</a>` : ""}<button class="btn small primary" id="addCmp" type="button">비교에 추가</button></div>
       </div>
@@ -831,7 +835,7 @@
   }
 
   // ------------------------------------------------------------ 시작
-  $("#metaInfo").textContent = `수록 ${companies.length.toLocaleString()}곳 · ${SNAP.collected} 수집`;
+  $("#metaInfo").textContent = `수록 ${companies.length.toLocaleString()}곳 · ${SNAP.collected} 수집` + (SNAP.partial ? " · 업권·규모 분류 진행 중" : "");
   $("#metaInfo").title = SNAP.collected.length > 10 ? "DART에서 받아 온 시각(한국시간)" : "DART에서 받아 온 날짜";
   const collectedTxt = SNAP.collected + (SNAP.collected.length > 10 ? " (한국시간)" : "");
   $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · ${esc(BASIS)} (${esc(collectedTxt)} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.` +
