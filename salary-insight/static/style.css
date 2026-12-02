@@ -103,6 +103,12 @@ main { max-width: 1120px; margin: 0 auto; padding: 20px 24px 40px; }
 .chip:hover { border-color: var(--accent); }
 .chip .sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
 .chip .x { margin-left: 6px; color: var(--muted); }
+.meta-info { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-weight: 600; }
+.filters label.chk { gap: 6px; cursor: pointer; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chips.topic { margin-bottom: 8px; }
+.chips.sub-chips .chip { font-size: 12.5px; padding: 4px 10px; }
+.rank-title { font-size: 20px; margin-top: 8px; }
 .presets::before { content: "예시:"; font-size: 13px; color: var(--muted); align-self: center; margin-right: 2px; }
 
 .btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
@@ -219,7 +225,8 @@ dialog p { font-size: 13.5px; color: var(--muted); }
 
 @media (max-width: 760px) {
   .top { padding: 8px 16px; gap: 8px; }
-  .sub { display: none; }
+  .sub { display: block; font-size: 11px; }
+  .sub .meta-info { margin-left: 0; }
   .tabs { order: 3; width: 100%; }
   main { padding: 14px 16px 32px; }
   .foot { padding: 0 16px 24px; }

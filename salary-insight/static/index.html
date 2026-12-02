@@ -14,14 +14,14 @@
       <span class="logo" aria-hidden="true"></span>
       <div>
         <h1>연봉 인사이트</h1>
-        <p class="sub">DART 사업보고서 공시값으로 보는 기업 연봉</p>
+        <p class="sub">DART 사업보고서 공시값으로 보는 기업 연봉 <span class="meta-info" id="metaInfo"></span></p>
       </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="화면">
       <button role="tab" data-view="lookup" aria-selected="true">기업 조회</button>
       <button role="tab" data-view="compare">기업 비교</button>
       <button role="tab" data-view="industry">업권·그룹·규모 통계</button>
-      <button role="tab" data-view="ranking">전체 순위</button>
+      <button role="tab" data-view="ranking">순위</button>
       <button role="tab" data-view="about">데이터 기준</button>
     </nav>
     <button class="live-btn" id="liveBtn" type="button" title="OpenDART 실시간 조회"><span class="dot"></span><span id="liveText">스냅샷</span></button>
@@ -89,10 +89,18 @@
 
     <!-- 전체 순위 -->
     <section class="view" id="view-ranking" hidden>
+      <div class="panel">
+        <div class="chips topic" id="topicChips" role="radiogroup" aria-label="주제"></div>
+        <div class="chips topic sub-chips" id="indChips" role="radiogroup" aria-label="업권"></div>
+        <h2 class="rank-title" id="rankTitle"></h2>
+        <p class="hint" id="rankSub"></p>
+        <div id="rankChart"></div>
+      </div>
       <div class="panel filters">
         <label>업권 <select id="fInd"></select></label>
         <label>그룹 <select id="fGrp"></select></label>
         <label>규모 <select id="fSize"></select></label>
+        <label class="chk"><input type="checkbox" id="fHold"> 지주회사 포함</label>
         <label>성별 기준
           <select id="fSex"><option value="all">전체</option><option value="male">남성</option><option value="female">여성</option></select>
         </label>

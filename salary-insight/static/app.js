@@ -708,12 +708,44 @@
   $("#fGrp").innerHTML = `<option value="">전체 그룹</option>` + groups.filter((g) => companies.filter((c) => c.group === g).length > 1).map((g) => `<option>${esc(g)}</option>`).join("");
   $("#fSize").innerHTML = `<option value="">전체 규모</option>` + sizes.map((z) => `<option value="${esc(z)}">${esc(sizeLabel(z))}</option>`).join("");
   let rankLimit = 200;
-  ["#fInd", "#fGrp", "#fSize", "#fSex", "#fTen", "#fPeople"].forEach((id) => $(id).addEventListener("change", () => { rankLimit = 200; renderRanking(); }));
+  // 주제별 순위: 주제를 고르면 정렬 기준과 성별 기준이 함께 바뀝니다
+  const TOPICS = [
+    { id: "pay", t: "연봉", key: "avg", dir: -1, sex: "all" },
+    { id: "male", t: "남성 연봉", key: "avg", dir: -1, sex: "male" },
+    { id: "female", t: "여성 연봉", key: "avg", dir: -1, sex: "female" },
+    { id: "tenure", t: "근속", key: "tenure", dir: -1, sex: "all" },
+    { id: "perYear", t: "근속 1년당 연봉", key: "perYear", dir: -1, sex: "all" },
+    { id: "gap", t: "남녀 격차 작은 순", title: "남녀 임금격차가 작은 회사", key: "gap", dir: 1, sex: "all" },
+    { id: "contract", t: "계약직 비율 낮은 순", title: "계약직 비율이 낮은 회사", key: "contract", dir: 1, sex: "all" },
+    { id: "people", t: "직원 수", key: "people", dir: -1, sex: "all" },
+  ];
+  let topic = "pay";
+  $("#topicChips").innerHTML = TOPICS.map((x) => `<button class="chip${x.id === topic ? " on" : ""}" data-topic="${x.id}" role="radio">${esc(x.t)}</button>`).join("");
+  $("#indChips").innerHTML = `<button class="chip on" data-ind="" role="radio">전체 업권</button>` +
+    industries.filter((i) => indStats.get(i).n > 0).map((i) => `<button class="chip" data-ind="${esc(i)}" role="radio">${esc(i)}</button>`).join("");
+  $("#topicChips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-topic]");
+    if (!b) return;
+    const x = TOPICS.find((t) => t.id === b.dataset.topic);
+    topic = x.id;
+    state.rankSort = { key: x.key, dir: x.dir };
+    $("#fSex").value = x.sex;
+    rankLimit = 200;
+    renderRanking();
+  });
+  $("#indChips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ind]");
+    if (!b) return;
+    $("#fInd").value = b.dataset.ind;
+    rankLimit = 200;
+    renderRanking();
+  });
+  ["#fInd", "#fGrp", "#fSize", "#fSex", "#fTen", "#fPeople", "#fHold"].forEach((id) => $(id).addEventListener("change", () => { rankLimit = 200; renderRanking(); }));
   function renderRanking() {
-    const ind = $("#fInd").value, grpF = $("#fGrp").value, sizeF = $("#fSize").value, sex = $("#fSex").value, ten = $("#fTen").value, minP = +$("#fPeople").value;
+    const ind = $("#fInd").value, grpF = $("#fGrp").value, sizeF = $("#fSize").value, hold = $("#fHold").checked, sex = $("#fSex").value, ten = $("#fTen").value, minP = +$("#fPeople").value;
     const [t0, t1] = ten ? ten.split("-").map(Number) : [0, 99];
     const g = (c) => c.s[sex];
-    const pass = (c) => (!ind || c.industry === ind) && (!grpF || c.group === grpF) && (!sizeF || c.size === sizeF) && g(c).tenure !== null && g(c).tenure >= t0 && g(c).tenure < t1 && c.s.all.people >= minP;
+    const pass = (c) => (!ind || c.industry === ind) && (!grpF || c.group === grpF) && (!sizeF || c.size === sizeF) && (hold || ind === "지주회사" || c.industry !== "지주회사") && g(c).tenure !== null && g(c).tenure >= t0 && g(c).tenure < t1 && c.s.all.people >= minP;
     const sel = companies.filter(pass);
     const sexT = { all: "전체", male: "남성", female: "여성" }[sex];
     $("#scHint").textContent = `${sexT} 기준 · 조건에 맞는 ${sel.length}곳을 파란 점으로 표시 · 점을 누르면 상세`;
@@ -733,10 +765,29 @@
       { k: "vsInd", t: "업권 평균 대비", f: (c) => c.s.all.avg / indStats.get(c.industry).avgWeighted - 1, fmt: (v) => `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%</span>` },
     ];
     const S = state.rankSort, col = cols.find((c) => c.k === S.key) || cols[0];
-    const rows = [...sel].sort((a, b) => ((col.f(a) ?? -Infinity) - (col.f(b) ?? -Infinity)) * S.dir);
+    // 값이 없는 회사는 정렬 방향과 관계없이 맨 뒤로
+    const val = (c) => { const v = col.f(c); return v === null || v === undefined || !isFinite(v) ? null : v; };
+    const rows = [...sel].sort((a, b) => { const x = val(a), y = val(b); return x === null ? 1 : y === null ? -1 : (x - y) * S.dir; });
     $("#rankTable").innerHTML = `<thead><tr><th class="rk">#</th><th class="l">기업</th><th class="l">업권</th><th class="l">그룹·규모</th>${cols.map((c) => `<th class="sort${c.k === S.key ? " on" : ""}" data-k="${c.k}">${c.t}${c.k === S.key ? (S.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
       <tbody>${rows.slice(0, rankLimit).map((c, i) => `<tr><td class="rk">${i + 1}</td><td class="l"><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a></td><td class="l muted">${esc(c.industry)}</td><td class="l muted">${esc(c.group || sizeLabel(c.size))}</td>${cols.map((x) => `<td>${x.fmt(x.f(c))}</td>`).join("")}</tr>`).join("") ||
       `<tr><td colspan="${cols.length + 4}" class="muted" style="text-align:center;padding:24px">조건에 맞는 기업이 없습니다</td></tr>`}</tbody>`;
+    // 주제 칩·업권 칩 상태를 현재 정렬·필터와 맞춤
+    const tp = TOPICS.find((x) => x.key === S.key && x.dir === S.dir && x.sex === sex) || null;
+    topic = tp ? tp.id : null;
+    $$("#topicChips .chip").forEach((b) => b.classList.toggle("on", b.dataset.topic === topic));
+    $$("#indChips .chip").forEach((b) => b.classList.toggle("on", b.dataset.ind === ind));
+    const tTitle = tp ? tp.title || tp.t : col.t;
+    const scope = [ind || "전체", grpF && grpF + " 계열", sizeF && sizeLabel(sizeF)].filter(Boolean).join(" · ");
+    const top = rows.filter((c) => col.f(c) !== null && col.f(c) !== undefined && isFinite(col.f(c))).slice(0, 30);
+    $("#rankTitle").textContent = `${SNAP.fiscal_year}년 ${tTitle} 순위 · ${scope}`;
+    $("#rankSub").innerHTML = `${SNAP.fiscal_year + 1}년 공시된 사업보고서(${SNAP.fiscal_year}년 한 해 급여) 기준 · ${rows.length.toLocaleString()}곳 중 상위 ${top.length}곳` +
+      (minP ? ` · 직원 ${minP.toLocaleString()}명 이상` : "") + (hold || ind === "지주회사" ? "" : " · 지주회사 본사 제외") + ` · 이름을 누르면 상세`;
+    const isPct = ["gap", "contract", "female", "vsInd"].includes(col.k);
+    $("#rankChart").innerHTML = top.length ? hbars(top.map((c, i) => ({
+      label: `${i + 1}. ${c.name}`, key: c.key, value: Math.max(0, col.f(c)), color: i < 3 ? "var(--accent)" : "var(--bench)",
+      valText: `${isPct ? pct(col.f(c), 1) : col.k === "perYear" ? man(col.f(c)) + " 원/년" : col.k === "people" ? ppl(col.f(c)) : col.k === "tenure" ? yrs(col.f(c)) : eok(col.f(c))} <em>${esc(c.industry)}</em>`,
+      tip: `<b>${esc(c.name)}</b> · ${esc(c.industry)}<br>${sexT} 평균 ${won(g(c).avg)}<br>근속 ${yrs(g(c).tenure)} · 직원 ${ppl(g(c).people)}`,
+    }))) : `<p class="hint">조건에 맞는 기업이 없습니다.</p>`;
     if (rows.length > rankLimit) $("#rankTable tbody").insertAdjacentHTML("beforeend", `<tr><td colspan="${cols.length + 4}" style="text-align:center"><button class="btn small" id="rankMore" type="button">더 보기 (${rankLimit.toLocaleString()} / ${rows.length.toLocaleString()}곳)</button></td></tr>`);
     const more = $("#rankMore");
     if (more) more.addEventListener("click", () => { rankLimit += 300; renderRanking(); });
@@ -778,6 +829,7 @@
   }
 
   // ------------------------------------------------------------ 시작
+  $("#metaInfo").textContent = `수록 ${companies.length.toLocaleString()}곳 · ${SNAP.collected} 수집`;
   $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · 스냅샷 FY${SNAP.fiscal_year} (${SNAP.collected} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.`;
   const [hv, hk] = location.hash.replace("#", "").split("/");
   if (hv && ["lookup", "compare", "industry", "ranking", "about"].includes(hv)) setView(hv);
