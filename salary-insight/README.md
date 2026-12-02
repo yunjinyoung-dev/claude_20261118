@@ -9,7 +9,7 @@
 ## 실행 방법
 
 ### 1) 바로 보기 (설치 없음)
-`static/index.html` 을 브라우저로 열면 됩니다. 수록된 **172개 기업의 FY2025 스냅샷**(주요 대기업집단 50여 곳의 상장 계열사와, 사업보고서를 내는 주요 비상장 계열사)으로 모든 화면이 동작합니다.
+`static/index.html` 을 브라우저로 열면 됩니다. 수록된 **2025년 사업보고서 제출 회사 3,344곳**(상장사 + 사업보고서를 내는 비상장사, OpenDART 일괄 수집)으로 모든 화면이 동작합니다. 고정 주소: https://yunjinyoung-dev.github.io/claude_20261118/salary-insight/static/
 GitHub Pages처럼 정적 호스팅에 `static/` 폴더를 올려도 됩니다.
 
 ### 아이패드에서 쓰기 (a-Shell)
@@ -81,7 +81,9 @@ static/index.html      화면
 static/style.css       스타일 (다크 모드·모바일 대응)
 static/calc.js         공시값 정규화·집계 (스냅샷과 실시간 공용)
 static/app.js          화면 로직, 차트
-static/data/snapshot.js  FY2025 172개 기업 스냅샷 (자동 생성)
+static/data/snapshot.js  2025년 사업보고서 3,344곳 (자동 생성)
+tools/collect_all.py   OpenDART 일괄 수집기 (DART_API_KEY 필요)
+tools/bulk/collected.json  일괄 수집 결과(원본 응답 포함)
 tools/raw/*.tsv        스냅샷 원본 값
 tools/build_snapshot.py  스냅샷 생성기
 ```
