@@ -830,7 +830,10 @@
 
   // ------------------------------------------------------------ 시작
   $("#metaInfo").textContent = `수록 ${companies.length.toLocaleString()}곳 · ${SNAP.collected} 수집`;
-  $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · 스냅샷 FY${SNAP.fiscal_year} (${SNAP.collected} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.`;
+  $("#metaInfo").title = SNAP.collected.length > 10 ? "DART에서 받아 온 시각(한국시간)" : "DART에서 받아 온 날짜";
+  const collectedTxt = SNAP.collected + (SNAP.collected.length > 10 ? " (한국시간)" : "");
+  $("#foot").innerHTML = `출처: ${esc(SNAP.source)} · 스냅샷 FY${SNAP.fiscal_year} (${esc(collectedTxt)} 수집) · 공시값을 그대로 쓰며, 투자·채용 판단의 유일한 근거로 쓰지 마세요.` +
+    `<div class="maker">만든 사람: 우주파파</div>`;
   const [hv, hk] = location.hash.replace("#", "").split("/");
   if (hv && ["lookup", "compare", "industry", "ranking", "about"].includes(hv)) setView(hv);
   showCompany(hk && /^\d{8}$/.test(hk) ? hk : "00126380");

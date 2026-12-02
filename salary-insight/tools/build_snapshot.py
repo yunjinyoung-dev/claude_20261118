@@ -5,6 +5,7 @@ TSV 열: 회사, corp_code, 종목코드, 접수번호, 성별, 사업부문, �
 값은 DART 응답 문자열을 그대로 옮겼습니다(가공은 앱의 calc.js 에서 한 번만 합니다).
 """
 import csv, glob, json, os, re
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "static", "data", "snapshot.js")
@@ -315,7 +316,9 @@ groups_all = list(GROUP) + sorted({c["group"] for c in final if c.get("group") a
 data = {
     "source": "금융감독원 전자공시시스템(DART) 사업보고서 「직원 등 현황」 (OpenDART empSttus)",
     "fiscal_year": 2025,
-    "collected": "2026-12-02" if os.path.exists(bulk_path) else "2026-11-30",
+    # 일괄 수집 결과가 있으면 수집이 끝난 시각(collected.json 저장 시각)을 한국시간으로 적습니다
+    "collected": (datetime.fromtimestamp(os.path.getmtime(bulk_path), timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+                  if os.path.exists(bulk_path) else "2026-11-30"),
     "industries": INDUSTRIES_ALL,
     "groups": groups_all,
     "sizes": ["대기업", "중견기업", "중소기업", "공공기관", "규모 미상"],
