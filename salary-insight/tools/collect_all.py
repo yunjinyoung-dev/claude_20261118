@@ -129,7 +129,7 @@ def corp_list():
 
 
 # ---------------------------------------------------------------- 4. 대기업집단
-GROUP_PAT = re.compile(r"기업집단\s*(?:명|의\s*명칭|명칭)?\s*[:：]?\s*[「『\"']?\s*([가-힣A-Za-z0-9&·\-\(\)]+)")
+GROUP_PAT = re.compile(r"기업집단\s*명\s*[:：]\s*([^\s:：]+)")
 
 
 def document_text(rcept_no):
@@ -152,6 +152,7 @@ def document_text(rcept_no):
                 t = b.decode("utf-8", "replace")
             text += re.sub(r"<[^>]+>", " ", t) + "\n"
     os.makedirs(os.path.dirname(p), exist_ok=True)
+    text = re.sub(r"\s+", " ", text)[:20000]
     open(p, "w", encoding="utf-8").write(text)
     return text
 
@@ -161,37 +162,23 @@ def norm_name(s):
 
 
 def big_groups(year):
-    """'대규모기업집단현황공시' 제출 회사 → 대기업집단 소속. 대표회사용 원문으로 그룹 이름을 붙입니다."""
-    start, end = date(year + 1, 1, 1), min(date(year + 1, 12, 31), date.today())
+    """'대규모기업집단현황공시' 제출 회사 = 대기업집단(공시대상기업집단) 소속. 회사별 최신 접수번호를 돌려줍니다."""
+    # 연 1회 공시(5월 말 마감)가 몰리는 4~7월만 봐도 소속회사가 모두 나옵니다
+    start, end = date(year + 1, 4, 1), min(date(year + 1, 7, 31), date.today())
     filings = list_all("J", start, end, pblntf_ty="J")
-    members = {}
-    reps = {}
+    latest = {}
     for f in filings:
-        if "기업집단현황" not in f.get("report_nm", ""):
+        if "기업집단현황공시" not in f.get("report_nm", "").replace(" ", ""):
             continue
-        members.setdefault(f["corp_code"], f["corp_name"])
-        if "대표회사" in f["report_nm"]:
-            reps.setdefault(f["corp_code"], f["rcept_no"])
-    group_of = {}
-    group_docs = {}
-    for corp_code, rcept in reps.items():
-        try:
-            text = document_text(rcept)
-        except DartError as e:
-            print("  원문 실패", members.get(corp_code), e)
-            continue
-        m = GROUP_PAT.search(text)
-        gname = m.group(1).strip() if m else None
-        group_docs[corp_code] = {"rcept_no": rcept, "group": gname}
-        if not gname:
-            continue
-        nt = norm_name(text)
-        for code, name in members.items():
-            n = norm_name(name)
-            if len(n) >= 2 and n in nt and code not in group_of:
-                group_of[code] = gname
-        group_of[corp_code] = gname
-    return members, group_of, group_docs
+        if f["corp_code"] not in latest or f["rcept_no"] > latest[f["corp_code"]]:
+            latest[f["corp_code"]] = f["rcept_no"]
+    return latest
+
+
+def group_name(rcept_no):
+    """공시 원문 첫머리의 '기업집단명 : ○○' 을 읽습니다."""
+    m = GROUP_PAT.search(document_text(rcept_no)[:20000])
+    return m.group(1).strip() if m else None
 
 
 # ---------------------------------------------------------------- main
@@ -208,7 +195,7 @@ def main():
     y = a.year
     os.makedirs(CACHE, exist_ok=True)
 
-    print("1) 회사 목록"); corps = corp_list(); print("  ", len(corps), "곳")
+    corps = {}  # 회사명·종목코드는 사업보고서 공시 목록에서 가져옵니다(corpCode.xml 은 느려서 쓰지 않음)
 
     print(f"2) FY{y} 사업보고서 제출 회사")
     filed = list_all(f"A001_{y}", date(y + 1, 1, 1), min(date(y + 1, 12, 31), date.today()), pblntf_ty="A", pblntf_detail_ty="A001")
@@ -218,6 +205,7 @@ def main():
             # 정정 보고서가 있으면 가장 늦게 접수된 것을 기준으로 씁니다
             if f["corp_code"] not in targets or f["rcept_no"] > targets[f["corp_code"]]["rcept_no"]:
                 targets[f["corp_code"]] = f
+                corps[f["corp_code"]] = {"name": f["corp_name"], "stock_code": (f.get("stock_code") or "").strip()}
     codes = sorted(targets)
     if a.limit:
         codes = codes[: a.limit]
@@ -234,8 +222,16 @@ def main():
     print("  ", len(emp), "곳 자료 있음")
 
     print("4) 대기업집단 소속")
-    members, group_of, group_docs = big_groups(y)
-    print("  ", len(members), "곳 소속 /", len(set(group_of.values())), "개 그룹 이름 확인")
+    members = big_groups(y)
+    group_of, group_docs = {}, {}
+    for c in emp:
+        if c in members:
+            try:
+                group_of[c] = group_name(members[c])
+            except DartError as e:
+                print("  원문 실패", c, e)
+            group_docs[c] = members[c]
+    print("  ", len(members), "곳 공시 / 수집 대상 중", len(group_docs), "곳 소속 /", len(set(filter(None, group_of.values()))), "개 그룹")
 
     print("5) 업종코드")
     info = {}

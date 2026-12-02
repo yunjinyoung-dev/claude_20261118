@@ -20,7 +20,7 @@
     <nav class="tabs" role="tablist" aria-label="화면">
       <button role="tab" data-view="lookup" aria-selected="true">기업 조회</button>
       <button role="tab" data-view="compare">기업 비교</button>
-      <button role="tab" data-view="industry">업권·그룹 통계</button>
+      <button role="tab" data-view="industry">업권·그룹·규모 통계</button>
       <button role="tab" data-view="ranking">전체 순위</button>
       <button role="tab" data-view="about">데이터 기준</button>
     </nav>
@@ -69,6 +69,7 @@
           <div class="seg" id="statBy" role="radiogroup" aria-label="묶음">
             <button data-v="industry" class="on">업권별</button>
             <button data-v="group">그룹별</button>
+            <button data-v="size">규모별</button>
           </div>
           <div class="seg" id="indBasis" role="radiogroup" aria-label="기준">
             <button data-v="avgWeighted" class="on">인원 가중</button>
@@ -91,6 +92,7 @@
       <div class="panel filters">
         <label>업권 <select id="fInd"></select></label>
         <label>그룹 <select id="fGrp"></select></label>
+        <label>규모 <select id="fSize"></select></label>
         <label>성별 기준
           <select id="fSex"><option value="all">전체</option><option value="male">남성</option><option value="female">여성</option></select>
         </label>

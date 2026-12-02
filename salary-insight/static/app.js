@@ -34,7 +34,14 @@
   }
 
   // ------------------------------------------------------------ 데이터
-  const companies = SNAP.companies.map((c) => ({ ...c, key: c.corp_code, s: Calc.summarize(c.rows), source: "snapshot" }));
+  // 스냅샷은 용량을 줄이려고 행을 배열로 담아 둡니다 → DART 응답 형태로 되돌립니다
+  const ROW_KEYS = ["sexdstn", "fo_bbm", "rgllbr_co", "cnttk_co", "sm", "avrg_cnwk_sdytrn", "fyer_salary_totamt", "jan_salary_am"];
+  for (const c of SNAP.companies) if (!c.rows && c.r) c.rows = c.r.map((a) => Object.fromEntries(ROW_KEYS.map((k, i) => [k, a[i]])));
+  const companies = SNAP.companies.map((c) => ({ ...c, key: c.corp_code, s: Calc.summarize(c.rows), source: "snapshot" }))
+    .filter((c) => c.s.all.people > 0 && c.s.all.avg);
+  const sizes = SNAP.sizes || [];
+  const SIZE_LABEL = { "중견기업": "중견기업(추정)", "중소기업": "중소기업(추정)" };
+  const sizeLabel = (z) => SIZE_LABEL[z] || z || "규모 미상";
   const byKey = new Map(companies.map((c) => [c.key, c]));
   const industries = SNAP.industries;
   const groups = SNAP.groups || [];
@@ -44,6 +51,7 @@
   const indStats = new Map(industries.map((i) => [i, Calc.industryStats(companies.filter((c) => c.industry === i && eligible(c)))]));
   const grpStats = new Map(groups.map((g) => [g, Calc.industryStats(companies.filter((c) => c.group === g && eligible(c)))]));
   const allStats = Calc.industryStats(companies.filter(eligible));
+  const sizeStats = new Map(sizes.map((z) => [z, Calc.industryStats(companies.filter((c) => c.size === z && eligible(c)))]));
   const liveCos = new Map(); // corp_code → 실시간으로 불러온 회사 (스냅샷에 없는 회사 포함)
 
   const state = {
@@ -505,12 +513,14 @@
     if (s.derived) notes.push(`<b>*</b> 1인 평균 급여를 공시하지 않아 연간 급여 총액 ÷ 인원으로 계산했습니다(평균 인원이 아니라 기말 인원 기준이라 실제보다 조금 낮거나 높을 수 있습니다).`);
     if (other) notes.push(`<b>단시간 등(별도)</b> · 이 회사는 단시간 근로자를 정규직·계약직과 따로 적어, 합계가 두 값의 합보다 큽니다.`);
     if (co.note) notes.push(`<b>참고</b> · ${esc(co.note)}`);
+    if (co.auto) notes.push(`<b>분류</b> · 업권은 DART 업종코드(${esc(co.ksic || "-")})로 자동 분류했습니다. ` + (co.size === "대기업" ? "'대기업'은 대규모기업집단현황공시 제출 여부로 판단했습니다." : co.size === "중견기업" || co.size === "중소기업" ? `규모는 FY${SNAP.fiscal_year} 매출액·자산총계와 중소기업기본법 업종별 기준으로 추정했습니다.` : "규모는 판단 자료가 부족합니다."));
+    if (co.fin && (co.fin.revenue != null || co.fin.assets != null)) notes.push(`<b>재무</b> · 매출액 ${co.fin.revenue != null ? co.fin.revenue.toLocaleString() + "억 원" : "-"} · 자산총계 ${co.fin.assets != null ? co.fin.assets.toLocaleString() + "억 원" : "-"} (FY${SNAP.fiscal_year} 개별 기준)`);
     if (co.errors && co.errors.length) notes.push(`<span class="error">일부 연도 조회 실패: ${esc(co.errors.join(" / "))}</span>`);
 
     return `
       <div class="co-head">
         <h2>${esc(co.name)}</h2>
-        <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}${co.group ? `<span class="badge">${esc(co.group)}${co.group.includes("미분류") || co.group.includes("공기업") ? "" : " 계열"}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>${small ? `<span class="badge">소규모 법인</span>` : ""}
+        <div class="tags">${co.industry ? `<span class="badge">${esc(co.industry)}${co.industryGuess ? " (추정)" : ""}</span>` : ""}${co.group ? `<span class="badge">${esc(co.group)}${co.group.includes("미분류") || co.group.includes("공기업") ? "" : " 계열"}</span>` : ""}<span class="badge">${esc(listed)}</span><span class="badge">${yearTxt}</span>${co.size ? `<span class="badge">${esc(sizeLabel(co.size))}</span>` : ""}${small ? `<span class="badge">소규모 법인</span>` : ""}
           ${co.source === "live" ? `<span class="badge live">DART 실시간</span>` : `<span class="badge">스냅샷</span>`}</div>
         <div class="acts">${co.rcept_no ? `<a class="btn small" href="${DART_VIEW + co.rcept_no}" target="_blank" rel="noopener">DART 원문 보기</a>` : ""}<button class="btn small primary" id="addCmp" type="button">비교에 추가</button></div>
       </div>
@@ -651,19 +661,19 @@
     state.statBy = b.dataset.v; state.indOpen.clear(); renderIndustry();
   }));
   function renderIndustry() {
-    const k = state.indBasis, byGroup = state.statBy === "group";
-    const field = byGroup ? "group" : "industry", unit = byGroup ? "그룹" : "업권";
-    const stats = byGroup ? grpStats : indStats;
+    const k = state.indBasis, byGroup = state.statBy === "group", bySize = state.statBy === "size";
+    const field = byGroup ? "group" : bySize ? "size" : "industry", unit = byGroup ? "그룹" : bySize ? "규모" : "업권";
+    const stats = byGroup ? grpStats : bySize ? sizeStats : indStats;
     const label = { avgWeighted: "인원 가중 평균", avgSimple: "기업 단순평균", male: "남성 인원 가중 평균", female: "여성 인원 가중 평균" }[k];
     $("#indTitle").textContent = `${unit}별 평균 연봉`;
     $("#indTitle2").innerHTML = `${unit}별 상세 <small>행을 누르면 소속 기업이 펼쳐집니다</small>`;
     $("#indHint").innerHTML = `FY${SNAP.fiscal_year} 수록 기업 ${companies.length}곳 · ${label}. <b>인원 가중</b>은 직원 한 명이 받는 평균에 가깝고, <b>단순평균</b>은 회사마다 같은 무게로 셉니다. ` +
       `직원 ${SMALL}명 미만 법인(지주회사 본사 등)은 평균에서 뺐습니다.` +
-      (byGroup ? ` 계열사가 2곳 이상 수록된 그룹만 보여 줍니다. 그룹 평균은 수록된 계열사(주로 상장사와 사업보고서 제출 비상장사) 기준이며 그룹 전체 직원 평균이 아닙니다.` : ` 기업 수가 적은 업권은 해당 기업 값에 가깝습니다.`);
-    const keys = byGroup ? groups.filter((g) => grpStats.get(g).n >= 2) : industries.filter((i) => indStats.get(i).n > 0);
+      (bySize ? ` <b>대기업</b>은 대규모기업집단현황공시를 내는 회사, <b>중견·중소</b>는 매출액·자산총계로 추정한 값입니다(3년 평균이 아닌 1년 값, 관계회사 합산 미반영).` : byGroup ? ` 계열사가 2곳 이상 수록된 그룹만 보여 줍니다. 그룹 평균은 수록된 계열사(주로 상장사와 사업보고서 제출 비상장사) 기준이며 그룹 전체 직원 평균이 아닙니다.` : ` 기업 수가 적은 업권은 해당 기업 값에 가깝습니다.`);
+    const keys = byGroup ? groups.filter((g) => grpStats.get(g).n >= 2) : bySize ? sizes.filter((z) => sizeStats.get(z).n > 0) : industries.filter((i) => indStats.get(i).n > 0);
     const rows = keys.map((i) => ({ i, st: stats.get(i) })).sort((a, b) => b.st[k] - a.st[k]);
     $("#indChart").innerHTML = hbars(rows.map((r) => ({
-      label: r.i, value: r.st[k], color: k === "male" ? "var(--male)" : k === "female" ? "var(--female)" : "var(--accent)",
+      label: bySize ? sizeLabel(r.i) : r.i, value: r.st[k], color: k === "male" ? "var(--male)" : k === "female" ? "var(--female)" : "var(--accent)",
       valText: `${eok(r.st[k])} <em>${r.st.n}곳</em>`,
       tip: `<b>${esc(r.i)}</b> (${r.st.n}곳, ${ppl(r.st.people)})<br>인원 가중 ${won(r.st.avgWeighted)}<br>단순평균 ${won(r.st.avgSimple)}<br>남 ${eok(r.st.male)} · 여 ${eok(r.st.female)}<br>최고 ${esc(r.st.max.name)} ${eok(r.st.max.s.all.avg)}`,
     })), { ref: { value: allStats[k] } }) +
@@ -673,11 +683,13 @@
     let body = "";
     for (const r of rows) {
       const st = r.st, open = state.indOpen.has(r.i);
-      body += `<tr class="click" data-ind="${esc(r.i)}"><td>${open ? "▾" : "▸"} ${esc(r.i)}</td><td>${st.n}</td><td>${st.people.toLocaleString()}</td><td><b>${eok(st.avgWeighted)}</b></td><td>${eok(st.avgSimple)}</td>
+      body += `<tr class="click" data-ind="${esc(r.i)}"><td>${open ? "▾" : "▸"} ${esc(bySize ? sizeLabel(r.i) : r.i)}</td><td>${st.n}</td><td>${st.people.toLocaleString()}</td><td><b>${eok(st.avgWeighted)}</b></td><td>${eok(st.avgSimple)}</td>
         <td>${eok(st.male)}</td><td>${eok(st.female)}</td><td>${pct(st.gap, 0)}</td><td>${yrs(st.tenure)}</td><td>${pct(st.contractRatio, 1)}</td><td>${esc(st.max.name)}</td></tr>`;
       if (open) {
-        companies.filter((c) => c[field] === r.i).sort((a, b) => b.s.all.avg - a.s.all.avg).forEach((c) => {
-          body += `<tr class="sub"><td><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a>${eligible(c) ? "" : ` <span class="muted">(평균 제외)</span>`}</td><td class="muted">${esc(byGroup ? c.industry : c.group)}</td><td>${c.s.all.people.toLocaleString()}</td><td>${eok(c.s.all.avg)}</td><td></td>
+        const subs = companies.filter((c) => c[field] === r.i).sort((a, b) => b.s.all.avg - a.s.all.avg);
+        if (subs.length > 60) body += `<tr class="sub"><td colspan="11" class="muted">상위 60곳만 보여 줍니다(전체 ${subs.length.toLocaleString()}곳). 나머지는 '전체 순위'에서 거르세요.</td></tr>`;
+        subs.slice(0, 60).forEach((c) => {
+          body += `<tr class="sub"><td><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a>${eligible(c) ? "" : ` <span class="muted">(평균 제외)</span>`}</td><td class="muted">${esc(byGroup || bySize ? c.industry : c.group || "")}</td><td>${c.s.all.people.toLocaleString()}</td><td>${eok(c.s.all.avg)}</td><td></td>
             <td>${eok(c.s.male.avg)}</td><td>${eok(c.s.female.avg)}</td><td>${pct(c.s.gap, 0)}</td><td>${yrs(c.s.all.tenure)}</td><td>${pct(c.s.contractRatio, 1)}</td><td>${diffPct(c.s.all.avg, st.avgWeighted)}</td></tr>`;
         });
       }
@@ -694,19 +706,21 @@
   // ------------------------------------------------------------ 전체 순위
   $("#fInd").innerHTML = `<option value="">전체 업권</option>` + industries.map((i) => `<option>${esc(i)}</option>`).join("");
   $("#fGrp").innerHTML = `<option value="">전체 그룹</option>` + groups.filter((g) => companies.filter((c) => c.group === g).length > 1).map((g) => `<option>${esc(g)}</option>`).join("");
-  ["#fInd", "#fGrp", "#fSex", "#fTen", "#fPeople"].forEach((id) => $(id).addEventListener("change", renderRanking));
+  $("#fSize").innerHTML = `<option value="">전체 규모</option>` + sizes.map((z) => `<option value="${esc(z)}">${esc(sizeLabel(z))}</option>`).join("");
+  let rankLimit = 200;
+  ["#fInd", "#fGrp", "#fSize", "#fSex", "#fTen", "#fPeople"].forEach((id) => $(id).addEventListener("change", () => { rankLimit = 200; renderRanking(); }));
   function renderRanking() {
-    const ind = $("#fInd").value, grpF = $("#fGrp").value, sex = $("#fSex").value, ten = $("#fTen").value, minP = +$("#fPeople").value;
+    const ind = $("#fInd").value, grpF = $("#fGrp").value, sizeF = $("#fSize").value, sex = $("#fSex").value, ten = $("#fTen").value, minP = +$("#fPeople").value;
     const [t0, t1] = ten ? ten.split("-").map(Number) : [0, 99];
     const g = (c) => c.s[sex];
-    const pass = (c) => (!ind || c.industry === ind) && (!grpF || c.group === grpF) && g(c).tenure !== null && g(c).tenure >= t0 && g(c).tenure < t1 && c.s.all.people >= minP;
+    const pass = (c) => (!ind || c.industry === ind) && (!grpF || c.group === grpF) && (!sizeF || c.size === sizeF) && g(c).tenure !== null && g(c).tenure >= t0 && g(c).tenure < t1 && c.s.all.people >= minP;
     const sel = companies.filter(pass);
     const sexT = { all: "전체", male: "남성", female: "여성" }[sex];
     $("#scHint").textContent = `${sexT} 기준 · 조건에 맞는 ${sel.length}곳을 파란 점으로 표시 · 점을 누르면 상세`;
     $("#scatter").innerHTML = scatter(companies.map((c) => ({
       x: g(c).tenure, y: g(c).avg, key: c.key, label: c.name, on: pass(c),
-      tip: `<b>${esc(c.name)}</b> · ${esc(c.industry)} · ${esc(c.group)}<br>${sexT} 평균 ${won(g(c).avg)}<br>근속 ${yrs(g(c).tenure)} · 직원 ${ppl(g(c).people)}`,
-    })).filter((p) => p.x !== null && p.y), { aria: "평균 근속과 1인 평균 급여 산점도", labelTop: 8 });
+      tip: `<b>${esc(c.name)}</b> · ${esc(c.industry)} · ${esc(c.group || sizeLabel(c.size))}<br>${sexT} 평균 ${won(g(c).avg)}<br>근속 ${yrs(g(c).tenure)} · 직원 ${ppl(g(c).people)}`,
+    })).filter((p) => p.x !== null && p.y), { aria: "평균 근속과 1인 평균 급여 산점도", labelTop: sel.length > 300 ? 5 : 8 });
 
     const cols = [
       { k: "avg", t: sexT + " 평균 급여", f: (c) => g(c).avg, fmt: eok },
@@ -720,9 +734,12 @@
     ];
     const S = state.rankSort, col = cols.find((c) => c.k === S.key) || cols[0];
     const rows = [...sel].sort((a, b) => ((col.f(a) ?? -Infinity) - (col.f(b) ?? -Infinity)) * S.dir);
-    $("#rankTable").innerHTML = `<thead><tr><th class="rk">#</th><th class="l">기업</th><th class="l">업권</th><th class="l">그룹</th>${cols.map((c) => `<th class="sort${c.k === S.key ? " on" : ""}" data-k="${c.k}">${c.t}${c.k === S.key ? (S.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map((c, i) => `<tr><td class="rk">${i + 1}</td><td class="l"><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a></td><td class="l muted">${esc(c.industry)}</td><td class="l muted">${esc(c.group)}</td>${cols.map((x) => `<td>${x.fmt(x.f(c))}</td>`).join("")}</tr>`).join("") ||
+    $("#rankTable").innerHTML = `<thead><tr><th class="rk">#</th><th class="l">기업</th><th class="l">업권</th><th class="l">그룹·규모</th>${cols.map((c) => `<th class="sort${c.k === S.key ? " on" : ""}" data-k="${c.k}">${c.t}${c.k === S.key ? (S.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+      <tbody>${rows.slice(0, rankLimit).map((c, i) => `<tr><td class="rk">${i + 1}</td><td class="l"><a class="co" href="#" data-go="${c.key}">${esc(c.name)}</a></td><td class="l muted">${esc(c.industry)}</td><td class="l muted">${esc(c.group || sizeLabel(c.size))}</td>${cols.map((x) => `<td>${x.fmt(x.f(c))}</td>`).join("")}</tr>`).join("") ||
       `<tr><td colspan="${cols.length + 4}" class="muted" style="text-align:center;padding:24px">조건에 맞는 기업이 없습니다</td></tr>`}</tbody>`;
+    if (rows.length > rankLimit) $("#rankTable tbody").insertAdjacentHTML("beforeend", `<tr><td colspan="${cols.length + 4}" style="text-align:center"><button class="btn small" id="rankMore" type="button">더 보기 (${rankLimit.toLocaleString()} / ${rows.length.toLocaleString()}곳)</button></td></tr>`);
+    const more = $("#rankMore");
+    if (more) more.addEventListener("click", () => { rankLimit += 300; renderRanking(); });
     $$("#rankTable th.sort").forEach((th) => th.addEventListener("click", () => {
       state.rankSort = { key: th.dataset.k, dir: S.key === th.dataset.k ? -S.dir : -1 };
       renderRanking();

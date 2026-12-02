@@ -4,7 +4,7 @@
 TSV 열: 회사, corp_code, 종목코드, 접수번호, 성별, 사업부문, 정규직, 계약직, 합계, 평균근속, 연간급여총액, 1인평균급여
 값은 DART 응답 문자열을 그대로 옮겼습니다(가공은 앱의 calc.js 에서 한 번만 합니다).
 """
-import csv, glob, json, os
+import csv, glob, json, os, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "static", "data", "snapshot.js")
@@ -187,17 +187,143 @@ for n, c in companies.items():
     if n in ALIASES:
         c["aliases"] = ALIASES[n]
 
+# ---------------------------------------------------------------- 일괄 수집 결과 합치기 (tools/bulk/collected.json)
+# 손으로 옮긴 172곳은 업권·그룹·주석을 그대로 쓰고, 행 값은 API 원본으로 바꿉니다(옮겨 적기 오류 제거).
+# 나머지 회사는 업종코드(KSIC)로 업권을, 대규모기업집단현황공시로 그룹을, 매출·자산으로 규모를 정합니다.
+
+KSIC_INDUSTRY = [  # 앞자리가 긴 것부터 맞춥니다
+    ("64992", "지주회사"), ("2820", "2차전지"), ("2042", "유통·소비재"), ("5821", "게임"),
+    ("641", "은행"), ("6612", "증권"), ("661", "증권"), ("649", "카드·캐피탈"), ("65", "보험"), ("66", "증권"), ("64", "카드·캐피탈"),
+    ("26", "전자·반도체"), ("30", "자동차"), ("19", "정유·화학"), ("20", "정유·화학"), ("22", "정유·화학"),
+    ("24", "중공업·철강·방산"), ("25", "중공업·철강·방산"), ("27", "중공업·철강·방산"), ("28", "중공업·철강·방산"),
+    ("29", "중공업·철강·방산"), ("31", "중공업·철강·방산"), ("21", "제약·바이오"),
+    ("58", "IT·플랫폼"), ("62", "IT·플랫폼"), ("63", "IT·플랫폼"), ("61", "통신"),
+    ("59", "미디어·엔터"), ("60", "미디어·엔터"), ("713", "미디어·엔터"), ("90", "미디어·엔터"),
+    ("10", "유통·소비재"), ("11", "유통·소비재"), ("12", "유통·소비재"), ("13", "유통·소비재"), ("14", "유통·소비재"),
+    ("15", "유통·소비재"), ("45", "유통·소비재"), ("46", "유통·소비재"), ("47", "유통·소비재"), ("55", "유통·소비재"), ("56", "유통·소비재"),
+    ("41", "건설"), ("42", "건설"), ("49", "운송"), ("50", "운송"), ("51", "운송"), ("52", "운송"),
+    ("35", "에너지·공기업"), ("36", "에너지·공기업"),
+    ("16", "기타 제조"), ("17", "기타 제조"), ("18", "기타 제조"), ("23", "기타 제조"), ("32", "기타 제조"), ("33", "기타 제조"), ("34", "기타 제조"),
+]
+
+
+def industry_from_ksic(code):
+    code = str(code or "")
+    for pre, ind in KSIC_INDUSTRY:
+        if code.startswith(pre):
+            return ind
+    return "서비스·기타"
+
+
+# 중소기업기본법 시행령 별표 1: 업종별 평균매출액 기준(억 원). 2자리 KSIC 중분류 기준
+SME_LIMIT = {}
+for codes, lim in (
+    ("14 15 17 24 28 32 35", 1500),
+    ("01 02 03 05 06 07 08 10 12 13 16 19 20 22 25 26 29 30 31 41 42 45 46 47", 1000),
+    ("11 18 21 23 27 33 36 37 38 39 49 50 51 52 58 59 60 61 62 63", 800),
+    ("34 70 71 72 73 74 75 86 87 90 91 94 95 96", 600),
+    ("55 56 64 65 66 68 76 85", 400),
+):
+    for c in codes.split():
+        SME_LIMIT[c] = lim
+
+# 공공기관(중견·중소 기준이 적용되지 않음)
+PUBLIC = {"한국전력공사", "한국가스공사", "한국지역난방공사", "한전KPS", "한국전력기술", "강원랜드", "기업은행", "그랜드코리아레저", "한국전력", "IBK기업은행"}
+
+
+def size_class(c):
+    if c.get("big_group_member"):
+        return "대기업"
+    if c["name"] in PUBLIC or c.get("dart_name") in PUBLIC:
+        return "공공기관"
+    fin = c.get("fin") or {}
+    rev, assets = fin.get("revenue"), fin.get("assets")
+    if rev is None and assets is None:
+        return "규모 미상"
+    lim = SME_LIMIT.get(str(c.get("induty_code") or "")[:2], 1000) * 1e8
+    if (assets or 0) >= 5000e8 or (rev or 0) >= lim:
+        return "중견기업"
+    return "중소기업"
+
+
+def compact(rows):
+    keys = ("sexdstn", "fo_bbm", "rgllbr_co", "cnttk_co", "sm", "avrg_cnwk_sdytrn", "fyer_salary_totamt", "jan_salary_am")
+    return [[str(r.get(k) or "").strip() for k in keys] for r in rows]
+
+
+def num(s):
+    s = str(s or "").replace(",", "").strip()
+    return None if s in ("", "-") else float(s) if re.fullmatch(r"-?[\d.]+", s) else None
+
+
+bulk_path = os.path.join(HERE, "bulk", "collected.json")
+verify = []
+by_code = {c["corp_code"]: c for c in companies.values()}
+for c in companies.values():
+    c["size"] = "대기업" if c["group"] not in ("공기업·국책", "그룹 미분류") else ("공공기관" if c["group"] == "공기업·국책" else None)
+    c["curated"] = True
+final = list(companies.values())
+
+if os.path.exists(bulk_path):
+    bulk = json.load(open(bulk_path, encoding="utf-8"))
+    GROUP_RENAME = json.load(open(os.path.join(HERE, "group_rename.json"), encoding="utf-8")) if os.path.exists(os.path.join(HERE, "group_rename.json")) else {}
+    final = []
+    seen = set()
+    for b in bulk["companies"]:
+        if not b.get("rows"):
+            continue
+        cur = by_code.get(b["corp_code"])
+        if cur:
+            # 손으로 옮긴 값과 API 원본 대조
+            mine = sorted((r["sexdstn"], r["fo_bbm"].replace(" ", ""), num(r["sm"]), num(r["jan_salary_am"])) for r in cur["rows"])
+            api = sorted((r.get("sexdstn"), str(r.get("fo_bbm") or "").replace(" ", "").replace("\n", ""), num(r.get("sm")), num(r.get("jan_salary_am"))) for r in b["rows"])
+            m_s = sorted((x[0], x[2], x[3]) for x in mine)
+            a_s = sorted((x[0], x[2], x[3]) for x in api)
+            if not set(m_s) <= set(a_s):
+                verify.append(f"{cur['name']}: 수기 {sorted(set(m_s) - set(a_s))} / API {sorted(set(a_s) - set(m_s))[:6]}")
+            c = dict(cur)
+            c["rows"] = b["rows"] if cur["name"] not in ("KCC", "태광산업", "에코프로비엠", "삼성E&A") else cur["rows"]
+            c["rcept_no"] = b.get("rcept_no") or cur["rcept_no"]
+            c["size"] = "대기업" if b.get("big_group_member") else (cur["size"] or size_class({**b, "name": cur["name"]}))
+            seen.add(b["corp_code"])
+        else:
+            name = re.sub(r"\(주\)|㈜|주식회사", "", b.get("name") or "").strip()
+            g = b.get("group")
+            g = GROUP_RENAME.get(g, g) if g else None
+            c = {"name": name, "corp_code": b["corp_code"], "stock_code": b.get("stock_code") or "", "rcept_no": b.get("rcept_no"),
+                 "year": bulk["fiscal_year"], "rows": b["rows"], "industry": industry_from_ksic(b.get("induty_code")),
+                 "group": g or ("대기업집단(이름 미확인)" if b.get("big_group_member") else None),
+                 "size": size_class({**b, "name": name}), "auto": True}
+        c["ksic"] = b.get("induty_code")
+        fin = b.get("fin") or {}
+        if fin:
+            c["fin"] = {k: round(v / 1e8) for k, v in fin.items()}  # 억 원
+        final.append(c)
+    for c in companies.values():  # API 에 없던 수기 회사는 그대로 유지
+        if c["corp_code"] not in seen:
+            final.append(c)
+    with open(os.path.join(HERE, "bulk", "verify.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(verify) or "수기 입력값이 모두 API 원본과 일치합니다.\n")
+    print("수기 대조 불일치:", len(verify))
+
+for c in final:
+    c["r"] = compact(c.pop("rows"))
+    c.pop("curated", None)
+
+INDUSTRIES_ALL = list(INDUSTRY) + [i for i in ("기타 제조",) if i not in INDUSTRY]
+groups_all = list(GROUP) + sorted({c["group"] for c in final if c.get("group") and c["group"] not in GROUP})
 data = {
     "source": "금융감독원 전자공시시스템(DART) 사업보고서 「직원 등 현황」 (OpenDART empSttus)",
     "fiscal_year": 2025,
-    "collected": "2026-11-30",
-    "industries": list(INDUSTRY),
-    "groups": list(GROUP),
+    "collected": "2026-12-02" if os.path.exists(bulk_path) else "2026-11-30",
+    "industries": INDUSTRIES_ALL,
+    "groups": groups_all,
+    "sizes": ["대기업", "중견기업", "중소기업", "공공기관", "규모 미상"],
     "small": SMALL,
     "skipped": [l.rstrip("\n").split("\t") for l in open(os.path.join(HERE, "skipped.tsv"), encoding="utf-8") if l.strip()],
-    "companies": sorted(companies.values(), key=lambda c: (list(INDUSTRY).index(c["industry"]), c["name"])),
+    "companies": sorted(final, key=lambda c: (INDUSTRIES_ALL.index(c["industry"]) if c["industry"] in INDUSTRIES_ALL else 99, c["name"])),
 }
 with open(OUT, "w", encoding="utf-8") as fp:
     fp.write("// 자동 생성 파일: tools/build_snapshot.py 로 다시 만드세요.\n")
     fp.write("window.SNAPSHOT = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
-print(len(companies), "companies →", os.path.relpath(OUT))
+print(len(final), "companies →", os.path.relpath(OUT), f"{os.path.getsize(OUT) / 1e6:.1f}MB")
