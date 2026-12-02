@@ -1,3 +1,4 @@
 cache/
 dart_api_key.txt
 __pycache__/
+tools/bulk/cache/
