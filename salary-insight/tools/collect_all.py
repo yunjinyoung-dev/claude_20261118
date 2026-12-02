@@ -76,8 +76,15 @@ def api_json(endpoint, cache_name=None, keep_013=True, **params):
     if OFFLINE:
         return {"status": "013", "offline_missing": True}
     params["crtfc_key"] = KEY
-    raw = http(BASE + endpoint + "?" + urllib.parse.urlencode(params))
-    d = json.loads(raw.decode("utf-8"))
+    for attempt in range(3):  # DART 가 가끔 빈 응답을 줍니다 → 잠시 뒤 다시 요청
+        raw = http(BASE + endpoint + "?" + urllib.parse.urlencode(params))
+        try:
+            d = json.loads(raw.decode("utf-8"))
+            break
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            if attempt == 2:
+                raise DartError(f"{endpoint} 응답을 읽지 못했습니다(빈 응답)")
+            time.sleep(5 * (attempt + 1))
     st = d.get("status")
     if st == "020":
         raise DartError("오늘 요청 한도를 넘었습니다. 내일 다시 실행하면 이어서 받습니다.")
@@ -87,8 +94,10 @@ def api_json(endpoint, cache_name=None, keep_013=True, **params):
         raise DartError(f"{endpoint} 오류 {st}: {d.get('message')}")
     if cache_name and (st == "000" or keep_013):
         os.makedirs(os.path.dirname(cache_path(cache_name)), exist_ok=True)
-        with open(cache_path(cache_name), "w", encoding="utf-8") as f:
+        tmp = cache_path(cache_name) + ".tmp"  # 다 쓴 뒤에 이름을 바꿔, 끊겨도 깨진 캐시가 남지 않게 합니다
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, cache_path(cache_name))
     return d
 
 
@@ -255,8 +264,18 @@ def main():
     lst = list(emp)
     for i in range(0, len(lst), 100):
         chunk = lst[i:i + 100]
-        d = api_json("fnlttMultiAcnt.json", f"fin/{y}/{i // 100}.json", corp_code=",".join(chunk), bsns_year=y, reprt_code="11011")
-        for r in d.get("list", []):
+        try:
+            parts = [api_json("fnlttMultiAcnt.json", f"fin/{y}/{i // 100}.json", corp_code=",".join(chunk), bsns_year=y, reprt_code="11011")]
+        except DartError as e:
+            # 100곳 묶음이 계속 실패하면 20곳씩 나눠 받습니다
+            print("  묶음 실패, 나눠서 받음:", i // 100, e)
+            parts = []
+            for j in range(0, len(chunk), 20):
+                try:
+                    parts.append(api_json("fnlttMultiAcnt.json", f"fin/{y}/{i // 100}_{j // 20}.json", corp_code=",".join(chunk[j:j + 20]), bsns_year=y, reprt_code="11011"))
+                except DartError as e2:
+                    print("  일부 실패(건너뜀):", i // 100, j // 20, e2)
+        for r in (x for d in parts for x in d.get("list", [])):
             if r.get("fs_div") != "OFS":
                 continue
             acc = r.get("account_nm", "").replace(" ", "")
