@@ -381,3 +381,17 @@ if os.path.exists(fq_path):
         fp.write("window.FIN = " + json.dumps({"periods": periods + fy, "collected": datetime.fromtimestamp(os.path.getmtime(fq_path), timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
                                               "c": out}, ensure_ascii=False, separators=(",", ":")) + ";\n")
     print(len(out), "companies →", os.path.relpath(FOUT), f"{os.path.getsize(FOUT) / 1e6:.1f}MB")
+
+# ---------------------------------------------------------------- 고용 추이 (tools/bulk/emp_hist.json → static/data/hist.js)
+eh_path = os.path.join(HERE, "bulk", "emp_hist.json")
+if os.path.exists(eh_path):
+    eh = json.load(open(eh_path, encoding="utf-8"))
+    keep = {c["corp_code"] for c in final}
+    out = {corp: {p: compact(rows) for p, rows in d.items()} for corp, d in eh["companies"].items() if corp in keep}
+    HOUT = os.path.join(os.path.dirname(OUT), "hist.js")
+    with open(HOUT, "w", encoding="utf-8") as fp:
+        fp.write("// 자동 생성 파일: tools/build_snapshot.py 로 다시 만드세요.\n")
+        fp.write("window.HIST = " + json.dumps({"periods": eh["periods"],
+                                               "collected": datetime.fromtimestamp(os.path.getmtime(eh_path), timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
+                                               "c": out}, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    print(len(out), "companies →", os.path.relpath(HOUT), f"{os.path.getsize(HOUT) / 1e6:.1f}MB")
