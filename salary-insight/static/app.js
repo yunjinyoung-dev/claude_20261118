@@ -333,15 +333,17 @@
   /** 선 차트: years[], series [{name, color, values{year: v}}] */
   function lines(years, series, o = {}) {
     const W = 900, H = 300, m = { l: 56, r: 64, t: 14, b: 30 };
-    const all = series.flatMap((s) => years.map((y) => s.values[y]).filter((v) => v));
+    const has = (v) => v !== null && v !== undefined && isFinite(v);
+    const all = series.flatMap((s) => years.map((y) => s.values[y]).filter(has));
     if (!all.length) return "";
-    const yt = niceTicks(Math.min(...all) * 0.92, Math.max(...all) * 1.04, 4);
+    const mn = Math.min(...all), mx = Math.max(...all);
+    const yt = niceTicks(mn < 0 ? mn * 1.08 : mn * 0.92, mx < 0 ? mx * 0.92 : mx * 1.04, 4);
     const y0 = yt[0], y1 = yt[yt.length - 1];
     const X = (i) => m.l + (years.length === 1 ? (W - m.l - m.r) / 2 : (i / (years.length - 1)) * (W - m.l - m.r));
     const Y = (v) => H - m.b - ((v - y0) / (y1 - y0)) * (H - m.t - m.b);
     const fmt = o.fmt || eok;
     const paths = series.map((s) => {
-      const pts = years.map((y, i) => (s.values[y] ? [X(i), Y(s.values[y]), y, s.values[y]] : null)).filter(Boolean);
+      const pts = years.map((y, i) => (has(s.values[y]) ? [X(i), Y(s.values[y]), y, s.values[y]] : null)).filter(Boolean);
       const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
       const last = pts[pts.length - 1];
       return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -760,6 +762,88 @@
     saveCompare(); renderCompare();
   });
 
+  let cmpFinMetric = "rev";
+  function cmpFinHtml(cos) {
+    if (!FIN) {
+      if (finState === "missing") return "";
+      loadFin(() => { const b = $("#cmpFin"); if (b) b.innerHTML = cmpFinHtml(state.compare.map(getCo).filter((c) => c && c.s)); });
+      return `<div class="panel"><h2>재무 비교</h2><p class="hint">실적 자료를 불러오는 중…</p></div>`;
+    }
+    const fy = SNAP.fiscal_year;
+    const P = FIN.periods, qs = P.filter((p) => /Q\d$/.test(p));
+    const y2 = qs[qs.length - 1].slice(0, 4);
+    const rows = cos.map((c, i) => {
+      const f = finOf(c);
+      if (!f) return { c, i, f: null };
+      const at = f.at, a = at(`${fy}FY`), b = at(`${fy - 1}FY`);
+      const ytd = [0, 1, 2].map((k) => { const vs = qs.filter((p) => p.startsWith(y2)).map((p) => at(p)[k]); return vs.every((v) => v !== null) ? vs.reduce((x, y) => x + y, 0) : null; });
+      const ytdPrev = [0, 1].map((k) => { const vs = qs.filter((p) => p.startsWith(y2)).map((p) => at(`${+y2 - 1}${p.slice(4)}`)[k]); return vs.every((v) => v !== null) ? vs.reduce((x, y) => x + y, 0) : null; });
+      const d = f.d;
+      return {
+        c, i, f, fs: d.fs,
+        rev: a[0], op: a[1], net: a[2],
+        margin: a[0] && a[1] !== null ? a[1] / a[0] : null,
+        netMargin: a[0] && a[2] !== null ? a[2] / a[0] : null,
+        growth: a[0] !== null && b[0] ? (a[0] - b[0]) / Math.abs(b[0]) : null,
+        opGrowth: a[1] !== null && b[1] ? (a[1] - b[1]) / Math.abs(b[1]) : null,
+        ytdRev: ytd[0], ytdOp: ytd[1], ytdNet: ytd[2],
+        ytdGrowth: ytd[0] !== null && ytdPrev[0] ? (ytd[0] - ytdPrev[0]) / Math.abs(ytdPrev[0]) : null,
+        ytdMargin: ytd[0] && ytd[1] !== null ? ytd[1] / ytd[0] : null,
+        assets: d.bs ? d.bs[0] : null, debt: d.bs && d.bs[2] > 0 ? d.bs[1] / d.bs[2] : null, equity: d.bs ? d.bs[2] : null,
+        perHead: c.fin && c.fin.revenue != null && c.s.all.people ? (c.fin.revenue * 1e8) / c.s.all.people : null,
+        payRatio: c.fin && c.fin.revenue && c.s.all.total ? c.s.all.total / (c.fin.revenue * 1e8) : null,
+      };
+    });
+    const have = rows.filter((r) => r.f);
+    if (!have.length) return `<div class="panel"><h2>재무 비교</h2><p class="hint">비교 중인 기업의 실적 공시를 찾지 못했습니다(금융회사·일부 비상장사는 주요계정 양식이 달라 빠질 수 있습니다).</p></div>`;
+    const sg = (v) => (v === null || v === undefined ? "-" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%</span>`);
+    const M = [
+      [`${fy}년 매출액`, "rev", fmtM, true],
+      [`${fy}년 영업이익`, "op", fmtM, true],
+      [`${fy}년 당기순이익`, "net", fmtM, true],
+      ["영업이익률", "margin", (v) => pct(v, 1), true],
+      ["순이익률", "netMargin", (v) => pct(v, 1), true],
+      [`매출 성장률 (${fy - 1}→${fy})`, "growth", sg, true],
+      [`영업이익 증감률 (${fy - 1}→${fy})`, "opGrowth", sg, true],
+      [`${y2}년 1~3분기 매출액`, "ytdRev", fmtM, true],
+      [`${y2}년 1~3분기 영업이익`, "ytdOp", fmtM, true],
+      [`${y2}년 1~3분기 영업이익률`, "ytdMargin", (v) => pct(v, 1), true],
+      [`${y2}년 1~3분기 매출 성장률`, "ytdGrowth", sg, true],
+      ["자산총계 (최근 분기말)", "assets", fmtM, null],
+      ["부채비율", "debt", (v) => pct(v, 0), false],
+      ["직원 1인당 매출 (별도)", "perHead", (v) => (v ? eok(v) : "-"), true],
+      ["매출 대비 직원 급여 비율 (별도)", "payRatio", (v) => pct(v, 1), null],
+    ];
+    const best = (k, hi) => {
+      if (hi === null) return null;
+      const vs = have.map((r) => r[k]).filter((v) => v !== null && v !== undefined && isFinite(v));
+      return vs.length > 1 ? (hi ? Math.max(...vs) : Math.min(...vs)) : null;
+    };
+    const table = `<div class="table-wrap"><table class="tbl"><thead><tr><th>항목</th>${rows.map((r) => `<th><i class="sw-dot" style="background:${SERIES[r.i]}"></i> ${esc(r.c.name)}<br><small class="muted">${r.f ? (r.fs === "CFS" ? "연결" : "별도") : "실적 없음"}</small></th>`).join("")}</tr></thead><tbody>
+      ${M.map(([t, k, fmt, hi]) => { const b = best(k, hi); return `<tr><td>${t}</td>${rows.map((r) => { const v = r.f ? r[k] : null; return `<td class="${v !== null && v === b ? "best" : ""}${typeof v === "number" && v < 0 && fmt === fmtM ? " down" : ""}">${r.f ? fmt(v) : "-"}</td>`; }).join("")}</tr>`; }).join("")}
+    </tbody></table></div>`;
+    const lab = (p) => `${p.slice(2, 4)}.${p.slice(5)}Q`;
+    const series = have.map((r) => ({
+      name: r.c.name, color: SERIES[r.i],
+      values: Object.fromEntries(qs.map((p) => { const v = r.f.at(p); return [lab(p), cmpFinMetric === "margin" ? (v[0] && v[1] !== null ? v[1] / v[0] : null) : v[FIN_IDX[cmpFinMetric]]]; })),
+    }));
+    const chart = lines(qs.map(lab), series, { fmt: cmpFinMetric === "margin" ? (v) => pct(v, 1) : fmtM, aria: "분기별 실적 비교" });
+    return `<div class="panel"><div class="row-between wrap"><h2>재무 비교 <small>DART 주요계정 · 연결 우선 · ${esc(FIN.collected)} 수집</small></h2>
+        <div class="seg" id="cmpFinSeg">${[["rev", "매출액"], ["op", "영업이익"], ["net", "당기순이익"], ["margin", "영업이익률"]].map(([k, t]) => `<button data-cfm="${k}" class="${k === cmpFinMetric ? "on" : ""}">${t}</button>`).join("")}</div></div>
+      <p class="hint">분기별 추이 (${lab(qs[0])} ~ ${lab(qs[qs.length - 1])}) · 회사 규모 차이가 크면 작은 회사의 선이 바닥에 붙어 보일 수 있어 아래 표와 함께 보세요.</p>
+      <div class="legend">${have.map((r) => `<span><i style="background:${SERIES[r.i]}"></i>${esc(r.c.name)}</span>`).join("")}</div>
+      <div class="fin-chart">${chart}</div>
+      ${table}
+      <p class="hint" style="margin-top:8px">굵은 파란 글씨가 가장 좋은 값(부채비율은 낮을수록). 4분기는 '연간 − 3분기 누적'으로 계산했습니다. 직원 1인당 매출·급여 비율은 직원 공시와 같은 별도 재무제표 기준입니다.</p></div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("#cmpFinSeg [data-cfm]");
+    if (!b) return;
+    cmpFinMetric = b.dataset.cfm;
+    const box = $("#cmpFin");
+    if (box) box.innerHTML = cmpFinHtml(state.compare.map(getCo).filter((c) => c && c.s));
+  });
+
   function renderCompare() {
     const cos = state.compare.map(getCo).filter((c) => c && c.s);
     $("#cmpChips").innerHTML = cos.map((c, i) => `<button class="chip" data-rm="${c.key}" title="빼기"><i class="sw" style="background:${SERIES[i]}"></i>${esc(c.name)}<span class="x">×</span></button>`).join("");
@@ -816,7 +900,8 @@
             valText: `${man(c.s.all.avg / c.s.all.tenure)} 원/년 <em>근속 ${yrs(c.s.all.tenure)}</em>`, tip: `<b>${esc(c.name)}</b><br>평균 ${won(c.s.all.avg)} ÷ 근속 ${yrs(c.s.all.tenure)}` })))}
           <p class="hint" style="margin-top:8px">근속 1년당 급여 = 1인 평균 급여 ÷ 평균 근속연수 (참고 지표)</p></div>
       </div>
-      <div class="panel"><h2>전체 항목 비교 <small>굵은 파란 글씨가 가장 좋은 값</small></h2>${table}</div>`;
+      <div class="panel"><h2>전체 항목 비교 <small>굵은 파란 글씨가 가장 좋은 값</small></h2>${table}</div>
+      <div id="cmpFin">${cmpFinHtml(cos)}</div>`;
     $$("#cmpMetric button").forEach((b) => b.addEventListener("click", () => { cmpMetric = b.dataset.v; renderCompare(); }));
   }
 
