@@ -39,6 +39,25 @@
   for (const c of SNAP.companies) if (!c.rows && c.r) c.rows = c.r.map((a) => Object.fromEntries(ROW_KEYS.map((k, i) => [k, a[i]])));
   const companies = SNAP.companies.map((c) => ({ ...c, key: c.corp_code, s: Calc.summarize(c.rows), source: "snapshot" }))
     .filter((c) => c.s.all.people > 0 && c.s.all.avg);
+  // 임원 보수: [인원, 총액, 1인 평균] 공시 원본 단위 → 원 단위
+  function exPay(a) {
+    if (!a) return null;
+    const [n, total, avg] = a;
+    const t = Calc.scaleTotal(total, n);
+    let v = Calc.scaleAvg(avg), derived = false;
+    if (v === null && t !== null && n) { v = t / n; derived = true; }
+    else if (v !== null && t !== null && n) {
+      const r = t / n / v;
+      if (r > 3 || r < 0.33) { v = t / n; derived = true; } // 평균과 총액이 크게 어긋나면 총액 ÷ 인원
+    }
+    return n && v ? { n, total: t, avg: v, derived } : null;
+  }
+  for (const c of companies) {
+    if (!c.ex) continue;
+    c.exec = { reg: exPay(c.ex.g), unreg: exPay(c.ex.u), top: (c.ex.t || []).map(([nm, pos, amt]) => ({ nm, pos, amt: Calc.scaleAvg(amt) })) };
+    const u = c.exec.unreg;
+    c.exec.ratio = u && u.n >= 3 && c.s.all.avg ? u.avg / c.s.all.avg : null;
+  }
   const sizes = SNAP.sizes || [];
   const SIZE_LABEL = { "중견기업": "중견기업(추정)", "중소기업": "중소기업(추정)" };
   const sizeLabel = (z) => SIZE_LABEL[z] || z || "규모 미상";
@@ -465,6 +484,24 @@
     });
   }
 
+  function execHtml(co) {
+    const e = co.exec;
+    if (!e || (!e.reg && !e.unreg)) return co.source === "snapshot" ? `<div class="panel"><h2>임원 vs 직원 보수</h2><p class="hint">사업보고서 「임원의 보수 등」에서 이 회사의 임원 보수 공시를 찾지 못했습니다.</p></div>` : "";
+    const staff = co.s.all.avg;
+    const x = (v) => (v && staff ? ` <em>직원의 ${(v / staff).toFixed(1)}배</em>` : "");
+    const items = [{ label: "직원 평균", value: staff, color: "var(--bench)", valText: eok(staff), tip: `직원 1인 평균 ${won(staff)} · ${ppl(co.s.all.people)}` }];
+    if (e.unreg) items.push({ label: "미등기임원 평균", value: e.unreg.avg, color: "var(--accent)", sel: true, valText: `${eok(e.unreg.avg)}${x(e.unreg.avg)}`, tip: `미등기임원 ${e.unreg.n.toLocaleString()}명 · 1인 평균 ${won(e.unreg.avg)}` });
+    if (e.reg) items.push({ label: "등기임원 평균", value: e.reg.avg, color: "var(--s2)", valText: `${eok(e.reg.avg)}${x(e.reg.avg)}`, tip: `등기이사·감사 ${e.reg.n}명(사외이사 포함) · 1인 평균 ${won(e.reg.avg)}` });
+    const top = e.top && e.top.length ? `<h3 style="margin:16px 0 6px;font-size:15px">보수 5억 원 이상 임원 <small>${e.top.length}명</small></h3>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>이름</th><th class="l">직책</th><th>보수 총액</th><th>직원 평균의</th></tr></thead><tbody>
+      ${e.top.map((t) => `<tr><td>${esc(t.nm)}</td><td class="l muted">${esc(t.pos)}</td><td>${won(t.amt)}</td><td>${t.amt && staff ? (t.amt / staff).toFixed(1) + "배" : "-"}</td></tr>`).join("")}</tbody></table></div>` : "";
+    return `<div class="panel"><h2>임원 vs 직원 보수 <small>${co.year}년 사업보고서 「임원의 보수 등」</small></h2>
+      <div class="legend"><span><i style="background:var(--bench)"></i>직원</span><span><i style="background:var(--accent)"></i>미등기임원</span><span><i style="background:var(--s2)"></i>등기임원(사외이사 포함)</span></div>
+      ${hbars(items)}
+      ${top}
+      <div class="note"><b>미등기임원</b>은 등기하지 않은 상무·전무급 임원으로, 실무 임원 보수를 보기에 알맞습니다. <b>등기임원 평균</b>은 사내이사와 보수가 낮은 사외이사·감사위원이 섞인 평균입니다. 5억 원 이상 개인별 보수는 공시 의무가 있는 등기임원만 나옵니다(퇴직금이 포함된 경우가 있습니다).${(e.unreg && e.unreg.derived) || (e.reg && e.reg.derived) ? " 일부 평균은 공시 평균과 총액이 맞지 않아 총액 ÷ 인원으로 계산했습니다." : ""}</div></div>`;
+  }
+
   let finMetric = "rev", finCo = null;
   function finHtml(co) {
     finCo = co;
@@ -651,6 +688,7 @@
       </div>
       ${tiles}
       <div id="finBox">${finHtml(co)}</div>
+      ${execHtml(co)}
       <div class="stack">
         <div class="grid2">
           <div class="panel"><h2>성별·벤치마크 1인 평균 급여</h2>
@@ -752,6 +790,8 @@
       <tr><td>업권</td>${cos.map((c) => `<td>${esc(c.industry || "-")}</td>`).join("")}</tr>
       <tr><td>기준 연도</td>${cos.map((c) => `<td>FY${c.year}</td>`).join("")}</tr>
       ${METRICS.map((m) => { const b = best(m); return `<tr><td>${m.t}</td>${cos.map((c) => { const v = m.f(c.s); return `<td class="${v === b && b !== null ? "best" : ""}">${m.fmt(v)}</td>`; }).join("")}</tr>`; }).join("")}
+      <tr><td>미등기임원 평균</td>${cos.map((c) => `<td>${c.exec && c.exec.unreg ? eok(c.exec.unreg.avg) : "-"}</td>`).join("")}</tr>
+      <tr><td>임원/직원 배율</td>${cos.map((c) => `<td>${c.exec && c.exec.ratio ? c.exec.ratio.toFixed(1) + "배" : "-"}</td>`).join("")}</tr>
       <tr><td>남성 근속</td>${cos.map((c) => `<td>${yrs(c.s.male.tenure)}</td>`).join("")}</tr>
       <tr><td>여성 근속</td>${cos.map((c) => `<td>${yrs(c.s.female.tenure)}</td>`).join("")}</tr>
       <tr><td>업권 평균 대비</td>${cos.map((c) => { const i = c.industry && indStats.get(c.industry); return `<td>${i ? diffPct(c.s.all.avg, i.avgWeighted) : "-"}</td>`; }).join("")}</tr>
@@ -844,6 +884,8 @@
     { id: "gap", t: "남녀 격차 작은 순", title: "남녀 임금격차가 작은 회사", key: "gap", dir: 1, sex: "all" },
     { id: "contract", t: "계약직 비율 낮은 순", title: "계약직 비율이 낮은 회사", key: "contract", dir: 1, sex: "all" },
     { id: "people", t: "직원 수", key: "people", dir: -1, sex: "all" },
+    { id: "exRatio", t: "임원/직원 보수 배율", title: "미등기임원 보수가 직원의 몇 배인 회사", key: "exRatio", dir: -1, sex: "all" },
+    { id: "exU", t: "미등기임원 보수", title: "미등기임원 1인 평균 보수", key: "exU", dir: -1, sex: "all" },
     { id: "rev", t: "매출액", title: "매출액", key: "rev", dir: -1, sex: "all", fin: true },
     { id: "op", t: "영업이익", title: "영업이익", key: "op", dir: -1, sex: "all", fin: true },
     { id: "margin", t: "영업이익률", title: "영업이익률", key: "margin", dir: -1, sex: "all", fin: true },
@@ -886,6 +928,8 @@
 
     const cols = [
       { k: "avg", t: sexT + " 평균 급여", f: (c) => g(c).avg, fmt: eok },
+      { k: "exU", t: "미등기임원 평균", f: (c) => (c.exec && c.exec.unreg && c.exec.unreg.n >= 3 ? c.exec.unreg.avg : null), fmt: eok },
+      { k: "exRatio", t: "임원/직원 배율", f: (c) => (c.exec ? c.exec.ratio : null), fmt: (v) => (v ? v.toFixed(1) + "배" : "-") },
       ...(FIN || ["rev", "op", "margin"].includes(state.rankSort.key) ? [
         { k: "rev", t: `${SNAP.fiscal_year} 매출액`, f: (c) => finFY(c, "rev"), fmt: fmtM },
         { k: "op", t: `${SNAP.fiscal_year} 영업이익`, f: (c) => finFY(c, "op"), fmt: fmtM },
@@ -920,7 +964,7 @@
     const isPct = ["gap", "contract", "female", "vsInd", "margin"].includes(col.k);
     $("#rankChart").innerHTML = top.length ? hbars(top.map((c, i) => ({
       label: `${i + 1}. ${c.name}`, key: c.key, value: Math.max(0, col.f(c)), color: i < 3 ? "var(--accent)" : "var(--bench)",
-      valText: `${isPct ? pct(col.f(c), 1) : col.k === "perYear" ? man(col.f(c)) + " 원/년" : col.k === "rev" || col.k === "op" ? fmtM(col.f(c)) : col.k === "people" ? ppl(col.f(c)) : col.k === "tenure" ? yrs(col.f(c)) : eok(col.f(c))} <em>${esc(c.industry)}</em>`,
+      valText: `${isPct ? pct(col.f(c), 1) : col.k === "perYear" ? man(col.f(c)) + " 원/년" : col.k === "rev" || col.k === "op" ? fmtM(col.f(c)) : col.k === "exRatio" ? col.f(c).toFixed(1) + "배 <em>미등기 " + eok(c.exec.unreg.avg) + "</em>" : col.k === "people" ? ppl(col.f(c)) : col.k === "tenure" ? yrs(col.f(c)) : eok(col.f(c))} <em>${esc(c.industry)}</em>`,
       tip: `<b>${esc(c.name)}</b> · ${esc(c.industry)}<br>${sexT} 평균 ${won(g(c).avg)}<br>근속 ${yrs(g(c).tenure)} · 직원 ${ppl(g(c).people)}`,
     }))) : `<p class="hint">조건에 맞는 기업이 없습니다.</p>`;
     if (rows.length > rankLimit) $("#rankTable tbody").insertAdjacentHTML("beforeend", `<tr><td colspan="${cols.length + 4}" style="text-align:center"><button class="btn small" id="rankMore" type="button">더 보기 (${rankLimit.toLocaleString()} / ${rows.length.toLocaleString()}곳)</button></td></tr>`);

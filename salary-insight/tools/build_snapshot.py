@@ -312,6 +312,24 @@ if os.path.exists(bulk_path):
         f.write("\n".join(verify) or "수기 입력값이 모두 API 원본과 일치합니다.\n")
     print("수기 대조 불일치:", len(verify))
 
+# 임원 보수 (tools/bulk/exec.json): 금액은 공시 원본 단위 그대로 두고 앱(calc.js)에서 원 단위로 맞춥니다
+ex_path = os.path.join(HERE, "bulk", "exec.json")
+if os.path.exists(ex_path):
+    ex = json.load(open(ex_path, encoding="utf-8"))["companies"]
+    for c in final:
+        e = ex.get(c["corp_code"])
+        if not e:
+            continue
+        o = {}
+        if e.get("reg"):
+            o["g"] = [e["reg"]["n"], e["reg"]["total"], e["reg"]["avg"]]
+        if e.get("unreg"):
+            o["u"] = [e["unreg"]["n"], e["unreg"]["total"], e["unreg"]["avg"]]
+        if e.get("top"):
+            o["t"] = [[x["nm"], x["pos"], x["amt"]] for x in e["top"][:10]]
+        if o:
+            c["ex"] = o
+
 for c in final:
     c["r"] = compact(c.pop("rows"))
     c.pop("curated", None)
