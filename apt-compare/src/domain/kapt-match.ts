@@ -16,10 +16,18 @@ export interface KaptListItem {
 
 export const normKaptName = (s: string) =>
   s
-    .replace(/\(.*?\)/g, "")
-    .replace(/아파트$|APT$/i, "")
     .replace(/[\s·.\-_,()]/g, "")
+    .replace(/아파트$|apt$/i, "")
     .toLowerCase();
+
+/** 단지 번호: "7단지", "2차", 끝자리 숫자("목동신시가지14", "우성2") */
+const numbersOf = (s: string) => {
+  const out = new Set<string>();
+  for (const m of s.matchAll(/(\d+)(?:단지|차)/g)) out.add(String(Number(m[1])));
+  const tail = s.match(/(\d+)$/);
+  if (tail) out.add(String(Number(tail[1])));
+  return out;
+};
 
 /** 단지 번호 표기 정리: "1단지"·"제1단지" 제거한 몸통 */
 const stem = (s: string) => s.replace(/제?\d+차$|제?\d+단지$/g, "");
@@ -45,25 +53,37 @@ export function nameScore(a: string, b: string): number {
   const y = normKaptName(b);
   if (!x || !y) return 0;
   if (x === y) return 100;
-  // 단지 번호가 둘 다 있는데 다르면 다른 단지
-  const nx = x.match(/(\d+)(?:차|단지)$/)?.[1];
-  const ny = y.match(/(\d+)(?:차|단지)$/)?.[1];
-  if (nx && ny && nx !== ny) return 0;
-  if (x.includes(y) || y.includes(x)) return 90 - Math.min(20, Math.abs(x.length - y.length) * 2);
+  // 단지 번호가 둘 다 있는데 겹치는 게 없으면 다른 단지
+  const nx = numbersOf(x);
+  const ny = numbersOf(y);
+  if (nx.size && ny.size && ![...nx].some((n) => ny.has(n))) return 0;
+  // 한쪽에만 단지 번호가 있으면("신흥주공" vs "신흥주공2") 다른 단지일 수 있어 감점
+  const oneSided = nx.size !== ny.size && (nx.size === 0 || ny.size === 0) ? 10 : 0;
+  if (x.includes(y) || y.includes(x)) return 90 - Math.min(20, Math.abs(x.length - y.length) * 2) - oneSided;
   const sx = stem(x);
   const sy = stem(y);
   if (sx && sy && (sx === sy || sx.includes(sy) || sy.includes(sx))) return 70;
   return Math.round(dice(x, y) * 60);
 }
 
-/** 법정동이 같은 후보에서 가장 비슷한 이름. 다른 동이면 이름이 거의 같을 때만 */
+/**
+ * 법정동이 같은 후보에서 가장 비슷한 이름. 다른 동이면 이름이 거의 같을 때만.
+ * 이름이 똑같지 않은데 2등과 점수 차가 거의 없으면(같은 동에 비슷한 단지가 여럿) 틀릴 수 있어 고르지 않는다.
+ */
 export function matchKapt(target: { name: string; umdNm: string }, candidates: KaptListItem[]): { item: KaptListItem; score: number } | null {
-  const dong = target.umdNm.trim();
-  let best: { item: KaptListItem; score: number } | null = null;
-  for (const c of candidates) {
-    const sameDong = c.as3?.trim() === dong || c.as4?.trim() === dong;
-    const s = nameScore(target.name, c.kaptName) - (sameDong ? 0 : 25);
-    if (!best || s > best.score) best = { item: c, score: s };
-  }
-  return best && best.score >= 45 ? best : null;
+  // "조치원읍 신흥리"처럼 읍면+리로 오면 둘 중 하나만 맞아도 같은 동으로 본다
+  const parts = new Set(target.umdNm.trim().split(/\s+/));
+  const scored = candidates
+    .map((c) => {
+      const sameDong = parts.has(c.as3?.trim() ?? "") || parts.has(c.as4?.trim() ?? "");
+      return { item: c, score: nameScore(target.name, c.kaptName) - (sameDong ? 0 : 25) };
+    })
+    .sort((a, b) => b.score - a.score);
+  const [best, second] = scored;
+  if (!best || best.score < 45) return null;
+  if (best.score < 100 && second && second.item.kaptCode !== best.item.kaptCode && best.score - second.score < 5) return null;
+  return best;
 }
+
+/** 이 점수 이상이면 확실, 아래면 화면에 "추정" 표시 */
+export const CONFIDENT_MATCH = 80;

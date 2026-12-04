@@ -17,6 +17,7 @@ import { defaultAreaKey, groupAreas } from "@/domain/area";
 import { ymOf } from "@/domain/dates";
 import { formatManwon } from "@/domain/format";
 import { regionLabel } from "@/domain/regions";
+import { CONFIDENT_MATCH } from "@/domain/kapt-match";
 import { useComplexMeta } from "@/store/complex-meta";
 import { useRecordRecent } from "@/store/recent";
 import { Delta } from "@/components/ui/Delta";
@@ -292,7 +293,7 @@ function HouseholdsInput({ value, info, onChange }: { value?: number; info?: Com
           <span className="text-xs text-slate-500"> (직접 입력)</span>
         ) : auto ? (
           <span className="text-xs text-slate-500">
-            {auto.dongCount ? ` · ${auto.dongCount}개동` : ""} (공동주택관리정보)
+            {auto.dongCount ? ` · ${auto.dongCount}개동` : ""} ({auto.matchScore < CONFIDENT_MATCH ? "단지명 추정 · " : ""}공동주택관리정보)
           </span>
         ) : null}
         <button
