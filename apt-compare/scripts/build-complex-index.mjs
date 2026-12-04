@@ -1,6 +1,7 @@
 // 전국 아파트 단지 목록 만들기 → src/data/complex-index.json
 // 최근 12개월 동안 매매가 1건이라도 있었던 단지를 시군구별로 모은다 (국토부 매매 실거래가 상세 자료).
 // 사용법: node scripts/build-complex-index.mjs   (키: 환경변수 또는 .env.local 의 DATA_GO_KR_SERVICE_KEY)
+//         node scripts/build-complex-index.mjs --retry-failed   (지난번 실패한 달만 다시 받아 합치기)
 // 호출 수: 시군구 약 255곳 × 12개월 ≈ 3,100회 (+ 1,000건 넘는 달은 페이지 추가). 개발계정 일일 한도 1만 건 이내.
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -58,8 +59,9 @@ async function monthItems(lawdCd, ym) {
       for (let p = 2; p <= pages; p++) rest.push(...(await page(lawdCd, ym, p)).items);
       return [...first.items, ...rest];
     } catch (e) {
-      if (/SERVICE_KEY|LIMITED|^2[02]:|^3\d:/.test(e.message) || attempt >= 3) throw e;
-      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      if (/SERVICE_KEY|^2[02]:|^3\d:/.test(e.message) || attempt >= 5) throw e;
+      // 23: 초당 요청 제한 → 점점 길게 쉬었다가 재시도
+      await new Promise((r) => setTimeout(r, (e.message.startsWith("23:") ? 2000 : 1000) * (attempt + 1) + Math.random() * 500));
     }
   }
 }
@@ -71,8 +73,21 @@ const hash = (s) => {
 };
 const norm = (s) => (s ?? "").replace(/[\s()·.\-]/g, "").toLowerCase();
 
+const RETRY = process.argv.includes("--retry-failed");
+const OUT = new URL("src/data/complex-index.json", root);
 const complexes = new Map();
-const jobs = regions.flatMap((r) => months.map((ym) => ({ lawdCd: r.lawdCd, ym })));
+let jobs = regions.flatMap((r) => months.map((ym) => ({ lawdCd: r.lawdCd, ym })));
+if (RETRY) {
+  // 이전 결과에서 실패한 달만 다시 받아 기존 목록에 더한다 (실패한 달은 집계에 안 들어갔으므로 중복 없음)
+  const prev = JSON.parse(readFileSync(OUT, "utf8"));
+  for (const [id, name, umdNm, buildYear, count, last] of prev.items) complexes.set(id, { id, name, umdNm, buildYear: buildYear ?? 0, count, last: last ?? "" });
+  jobs = prev.failed.map((f) => {
+    const [lawdCd, ym] = f.split(":")[0].split("/");
+    return { lawdCd, ym };
+  });
+  console.log(`실패했던 ${jobs.length}건만 다시 조회`);
+}
+const CONCURRENCY = RETRY ? 2 : 4;
 const failed = [];
 let done = 0;
 let fatal = null;
@@ -97,15 +112,15 @@ async function worker() {
         complexes.set(id, c);
       }
     } catch (e) {
-      if (/SERVICE_KEY|LIMITED|^2[02]:|^3\d:/.test(e.message)) fatal = e;
+      if (/SERVICE_KEY|^2[02]:|^3\d:/.test(e.message)) fatal = e;
       failed.push(`${lawdCd}/${ym}: ${e.message}`);
     }
-    if (++done % 200 === 0) console.log(`${done}/${regions.length * months.length} 완료, 단지 ${complexes.size}곳`);
+    if (++done % 200 === 0) console.log(`${done}건 완료, 단지 ${complexes.size}곳`);
   }
 }
 
 console.log(`시군구 ${regions.length}곳 × ${months.length}개월 (${months[0]}~${months.at(-1)}) 조회 시작`);
-await Promise.all(Array.from({ length: 8 }, worker));
+await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 if (fatal) {
   console.error("중단:", fatal.message);
   process.exit(1);
@@ -121,6 +136,6 @@ const out = {
   failed,
   items,
 };
-writeFileSync(new URL("src/data/complex-index.json", root), JSON.stringify(out));
+writeFileSync(OUT, JSON.stringify(out));
 console.log(`완료: 단지 ${items.length}곳, 실패 ${failed.length}건`);
 if (failed.length) console.log(failed.slice(0, 20).join("\n"));

@@ -7,7 +7,7 @@ import type { Complex, Region, RentDeal, TradeDeal, YearMonth } from "@/domain/t
 import { getTransactionProvider } from "@/providers/transactions";
 import { normalizeJibun, normalizeName } from "@/providers/transactions/parse";
 import { TransactionApiError, type RentRow, type TradeRow } from "@/providers/transactions/types";
-import { indexInfo, searchComplexIndex } from "./complex-index";
+import { indexInfo, listRegionFromIndex, searchComplexIndex } from "./complex-index";
 import { REGIONS, regionByCode } from "./regions";
 
 export class NotFoundError extends Error {}
@@ -40,15 +40,28 @@ async function fetchMonths<T>(months: YearMonth[], load: (ym: YearMonth) => Prom
 
 export async function searchComplexes(query: string, lawdCd?: string): Promise<ComplexSearchResponse> {
   const provider = getTransactionProvider();
-  // 1) 단지명 검색: 전국 단지 목록 (지역을 직접 고른 경우·예시 데이터 모드는 제외)
-  if (!lawdCd && provider.name === "molit") {
-    const { complexes, total } = searchComplexIndex(query);
-    if (total > 0) {
-      return { status: "ok", source: "molit", scope: "index", complexes, total, indexInfo, warnings: [] };
+  const resolved = resolveQuery(query, REGIONS);
+  if (provider.name === "molit") {
+    // 1) 지역만 입력 ("송파", "서울 중구", "잠실동", 또는 모호한 지역 선택): 그 지역 단지 전체를 목록에서
+    if (resolved.nameTokens.length === 0) {
+      const only = lawdCd ? regionByCode(lawdCd) : resolved.regions.length === 1 ? resolved.regions[0] : undefined;
+      if (only) {
+        const dong = resolved.dong && only.dongs.includes(resolved.dong) ? resolved.dong : undefined;
+        const { complexes, total } = listRegionFromIndex(only.lawdCd, dong);
+        if (total > 0) return { status: "ok", source: "molit", scope: "region", region: toRegion(only), dong, complexes, total, indexInfo, warnings: [] };
+      }
+      // 지역 이름이 여러 곳에 있으면 ("강서", "목동") 어느 곳인지 고르게
+      if (!lawdCd && resolved.regions.length > 1 && resolved.regions.length <= 30) {
+        return { status: "ambiguous", regions: resolved.regions.map(toRegion) };
+      }
+    }
+    // 2) 단지명 검색: 전국 단지 목록 (지역을 직접 고른 경우는 제외)
+    if (!lawdCd) {
+      const { complexes, total } = searchComplexIndex(query);
+      if (total > 0) return { status: "ok", source: "molit", scope: "index", complexes, total, indexInfo, warnings: [] };
     }
   }
-  // 2) 지역 실시간 조회 (목록에 없는 신규 단지, 지역만 입력한 경우)
-  const resolved = resolveQuery(query, REGIONS);
+  // 3) 지역 실시간 조회 (목록에 없는 신규 단지 등)
   let regions = resolved.regions;
   if (lawdCd) {
     const r = regionByCode(lawdCd);
@@ -161,7 +174,7 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
 export function errorResponse(e: unknown) {
   if (e instanceof NotFoundError) return Response.json({ error: e.message, code: "not_found" }, { status: 404 });
   if (e instanceof TransactionApiError) {
-    const status = e.code === "quota" ? 429 : 502;
+    const status = e.code === "quota" || e.code === "rate" ? 429 : 502;
     return Response.json({ error: e.message, code: e.code }, { status });
   }
   console.error(e);

@@ -30,8 +30,8 @@ export type RentRow = RentDeal & RowMeta;
 export class TransactionApiError extends Error {
   constructor(
     message: string,
-    /** missing_key | auth | quota | upstream | network */
-    public readonly code: "missing_key" | "auth" | "quota" | "upstream" | "network",
+    /** missing_key | auth | quota(일일 한도) | rate(초당 한도, 잠시 후 재시도) | upstream | network */
+    public readonly code: "missing_key" | "auth" | "quota" | "rate" | "upstream" | "network",
   ) {
     super(message);
   }

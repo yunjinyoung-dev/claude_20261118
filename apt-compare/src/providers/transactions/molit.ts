@@ -12,7 +12,8 @@ const ENDPOINTS = {
   rent: `${BASE}/RTMSDataSvcAptRent/getRTMSDataSvcAptRent`, // 아파트 전월세 실거래가 자료
 } as const;
 const PAGE_SIZE = 1000;
-const limit = createLimiter(6);
+// 공공데이터 API는 초당 호출 수 제한이 있어(오류 23) 동시 호출을 4개로 제한
+const limit = createLimiter(4);
 
 /** 공공데이터 오류 코드 → 사용자 메시지 */
 function toApiError(code: string, msg: string): TransactionApiError {
@@ -21,6 +22,9 @@ function toApiError(code: string, msg: string): TransactionApiError {
       `공공데이터 인증키 오류(${code}: ${msg}). 활용신청 승인 여부와 .env.local의 Decoding 키를 확인하세요. 신청 직후에는 반영까지 1~2시간 걸릴 수 있습니다.`,
       "auth",
     );
+  }
+  if (code === "23") {
+    return new TransactionApiError("공공데이터 서버가 바빠 잠시 후 다시 시도해 주세요 (초당 요청 제한).", "rate");
   }
   if (code === "22" || /LIMITED_NUMBER/i.test(msg)) {
     return new TransactionApiError("공공데이터 일일 호출 한도를 넘었습니다. 내일 다시 시도하세요.", "quota");
@@ -69,13 +73,18 @@ export class MolitTransactionProvider implements TransactionProvider {
       return parsed;
     };
 
-    // 일시적 오류(연결 끊김·게이트웨이 오류)는 1초 뒤 한 번 재시도
-    const retrying = (pageNo: number) =>
-      page(pageNo).catch(async (e) => {
-        if (!(e instanceof TransactionApiError) || (e.code !== "network" && e.code !== "upstream")) throw e;
-        await new Promise((r) => setTimeout(r, 1000));
-        return page(pageNo);
-      });
+    // 일시적 오류(연결 끊김·게이트웨이 오류·초당 요청 제한)는 점점 길게 쉬며 최대 3번 재시도
+    const retrying = async (pageNo: number) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await page(pageNo);
+        } catch (e) {
+          const retryable = e instanceof TransactionApiError && ["network", "upstream", "rate"].includes(e.code);
+          if (!retryable || attempt >= 3) throw e;
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1) + Math.random() * 400));
+        }
+      }
+    };
     const first = await retrying(1);
     const pages = Math.ceil(first.totalCount / PAGE_SIZE);
     const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => retrying(i + 2)));
