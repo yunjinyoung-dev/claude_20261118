@@ -336,3 +336,30 @@ with open(OUT, "w", encoding="utf-8") as fp:
     fp.write("// 자동 생성 파일: tools/build_snapshot.py 로 다시 만드세요.\n")
     fp.write("window.SNAPSHOT = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
 print(len(final), "companies →", os.path.relpath(OUT), f"{os.path.getsize(OUT) / 1e6:.1f}MB")
+
+# ---------------------------------------------------------------- 분기 실적 (tools/bulk/fin_quarterly.json → static/data/fin.js)
+fq_path = os.path.join(HERE, "bulk", "fin_quarterly.json")
+if os.path.exists(fq_path):
+    fq = json.load(open(fq_path, encoding="utf-8"))
+    y0, y1, y2 = fq["years"]
+    periods = [f"{yy}Q{q}" for yy in (y0, y1) for q in (1, 2, 3, 4)] + [f"{y2}Q{q}" for q in (1, 2, 3)]
+    fy = [f"{y0}FY", f"{y1}FY"]
+    mm = lambda v: None if v is None else round(v / 1e6)  # 백만 원
+    keep = {c["corp_code"] for c in final}
+    out = {}
+    for corp, d in fq["companies"].items():
+        if corp not in keep:
+            continue
+        p = d["p"]
+        q = [[mm(p.get(k, {}).get(m)) for m in ("revenue", "op", "net")] for k in periods + fy]
+        if not any(v is not None for row in q for v in row):
+            continue
+        last_bs = next((k for k in reversed([f"{y1}FY"] + [f"{y2}Q{i}" for i in (1, 2, 3)]) if p.get(k, {}).get("assets") is not None), None)
+        bs = [mm(p[last_bs].get(m)) for m in ("assets", "liab", "equity")] if last_bs else None
+        out[corp] = {"fs": d["fs"], "q": q, "bs": bs, "bsAt": last_bs}
+    FOUT = os.path.join(os.path.dirname(OUT), "fin.js")
+    with open(FOUT, "w", encoding="utf-8") as fp:
+        fp.write("// 자동 생성 파일: tools/build_snapshot.py 로 다시 만드세요. 단위: 백만 원\n")
+        fp.write("window.FIN = " + json.dumps({"periods": periods + fy, "collected": datetime.fromtimestamp(os.path.getmtime(fq_path), timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
+                                              "c": out}, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    print(len(out), "companies →", os.path.relpath(FOUT), f"{os.path.getsize(FOUT) / 1e6:.1f}MB")

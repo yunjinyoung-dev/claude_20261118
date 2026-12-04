@@ -105,6 +105,13 @@ main { max-width: 1120px; margin: 0 auto; padding: 20px 24px 40px; }
 .chip .x { margin-left: 6px; color: var(--muted); }
 .meta-info { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-weight: 600; }
 .filters label.chk { gap: 6px; cursor: pointer; }
+.fin-chart { overflow-x: auto; }
+.fin-chart svg { min-width: 640px; }
+.fin-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0 4px; }
+.fin-tbl th, .fin-tbl td { font-size: 12.5px; padding: 6px 8px; }
+.fin-tbl th.fy, .fin-tbl td.fy { background: var(--surface-2); }
+.fin-tbl th { line-height: 1.3; }
+.tile .v.down { color: var(--bad); }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chips.topic { margin-bottom: 8px; }
 .chips.sub-chips .chip { font-size: 12.5px; padding: 4px 10px; }
