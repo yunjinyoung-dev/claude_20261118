@@ -120,6 +120,8 @@
     const a = h.all[what], b = c.s.all[what];
     if (!a || !b) return null;
     if (what === "people" && (a < SMALL || b < SMALL)) return null;
+    // 연봉 인상률: 평균이 최저임금 수준 미만인 해가 있으면(단시간 근로자 비중·공시 오류 등) 비율이 부풀려져 뺍니다
+    if (what === "avg" && (a < 2.5e7 || b < 2.5e7 || h.all.people < SMALL || c.s.all.people < SMALL)) return null;
     return (b - a) / a;
   }
   const sgn = (v) => (v === null || v === undefined || !isFinite(v) ? "-" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%</span>`);
