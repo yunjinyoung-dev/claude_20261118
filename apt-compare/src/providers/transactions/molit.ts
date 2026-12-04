@@ -7,6 +7,8 @@ import { TransactionApiError, type RentRow, type TradeRow, type TransactionProvi
 const BASE = "https://apis.data.go.kr/1613000";
 const ENDPOINTS = {
   trade: `${BASE}/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev`, // 아파트 매매 실거래가 상세 자료
+  /** 상세 자료 활용신청이 없을 때 대체: 아파트 매매 실거래가 자료 (aptSeq·도로명 없음 → 대체 ID 사용) */
+  tradeBasic: `${BASE}/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`,
   rent: `${BASE}/RTMSDataSvcAptRent/getRTMSDataSvcAptRent`, // 아파트 전월세 실거래가 자료
 } as const;
 const PAGE_SIZE = 1000;
@@ -29,6 +31,10 @@ function toApiError(code: string, msg: string): TransactionApiError {
 export class MolitTransactionProvider implements TransactionProvider {
   readonly name = "molit" as const;
   private readonly key: string;
+  /** 상세 API가 "등록되지 않은 서비스키"면 기본 API로 전환 (서버 재시작 전까지 유지) */
+  private tradeEndpoint: "trade" | "tradeBasic" = "trade";
+  /** 전월세 API 인증 실패 시각 — 10분간은 호출하지 않고 바로 실패 (헛된 호출 방지) */
+  private rentAuthFailedAt = 0;
 
   constructor(serviceKey: string) {
     // Encoding 키(%2B 등 포함)를 넣어도 동작하도록 한 번 디코딩 → URLSearchParams가 다시 인코딩
@@ -63,23 +69,55 @@ export class MolitTransactionProvider implements TransactionProvider {
       return parsed;
     };
 
-    const first = await page(1);
+    // 일시적 오류(연결 끊김·게이트웨이 오류)는 1초 뒤 한 번 재시도
+    const retrying = (pageNo: number) =>
+      page(pageNo).catch(async (e) => {
+        if (!(e instanceof TransactionApiError) || (e.code !== "network" && e.code !== "upstream")) throw e;
+        await new Promise((r) => setTimeout(r, 1000));
+        return page(pageNo);
+      });
+    const first = await retrying(1);
     const pages = Math.ceil(first.totalCount / PAGE_SIZE);
-    const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => page(i + 2)));
+    const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => retrying(i + 2)));
     return [first, ...rest].flatMap((p) => p.items);
+  }
+
+  private async fetchTrades(lawdCd: string, ym: YearMonth): Promise<RawItem[]> {
+    if (this.tradeEndpoint === "trade") {
+      try {
+        return await this.fetchAll("trade", lawdCd, ym);
+      } catch (e) {
+        if (!(e instanceof TransactionApiError && e.code === "auth")) throw e;
+        console.warn("[molit] 매매 상세 자료 API 미승인 → 기본 매매 API로 전환");
+        this.tradeEndpoint = "tradeBasic";
+      }
+    }
+    return this.fetchAll("tradeBasic", lawdCd, ym);
   }
 
   getTrades(lawdCd: string, ym: YearMonth): Promise<TradeRow[]> {
     return cached(`molit:trade:${lawdCd}:${ym}`, ttlSecondsFor(ym), async () =>
-      (await this.fetchAll("trade", lawdCd, ym))
+      (await this.fetchTrades(lawdCd, ym))
         .map((it) => toTradeRow(it, lawdCd))
         .filter((r): r is TradeRow => r !== null),
     );
   }
 
+  private async fetchRents(lawdCd: string, ym: YearMonth): Promise<RawItem[]> {
+    if (Date.now() - this.rentAuthFailedAt < 10 * 60_000) {
+      throw new TransactionApiError("전월세 실거래 API 인증키 오류 (활용신청 확인 필요)", "auth");
+    }
+    try {
+      return await this.fetchAll("rent", lawdCd, ym);
+    } catch (e) {
+      if (e instanceof TransactionApiError && e.code === "auth") this.rentAuthFailedAt = Date.now();
+      throw e;
+    }
+  }
+
   getRents(lawdCd: string, ym: YearMonth): Promise<RentRow[]> {
     return cached(`molit:rent:${lawdCd}:${ym}`, ttlSecondsFor(ym), async () =>
-      (await this.fetchAll("rent", lawdCd, ym))
+      (await this.fetchRents(lawdCd, ym))
         .map((it) => toRentRow(it, lawdCd))
         .filter((r): r is RentRow => r !== null),
     );

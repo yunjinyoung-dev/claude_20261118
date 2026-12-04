@@ -11,10 +11,35 @@ export function pyeongLabel(exclusiveArea: number): string {
   return `${Math.round((exclusiveArea * 1.33) / 3.305785)}평형`;
 }
 
-export function groupAreas(deals: Pick<Deal, "exclusiveArea" | "kind">[]): AreaType[] {
+/**
+ * 한 단지 안에서 전용면적이 1.5㎡ 이내로 붙어 있으면 같은 평형으로 묶는다.
+ * (예: 84.59㎡·84.97㎡ → 85, 114.8㎡·115.2㎡ → 115). 키 = 가장 많이 거래된 면적의 반올림값.
+ * 반환: 실제 면적 → 평형 키
+ */
+export function clusterAreaKeys(areas: number[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const a of areas) counts.set(a, (counts.get(a) ?? 0) + 1);
+  const sorted = [...counts.keys()].sort((a, b) => a - b);
+  const result = new Map<number, number>();
+  let cluster: number[] = [];
+  const flush = () => {
+    if (!cluster.length) return;
+    const rep = [...cluster].sort((a, b) => counts.get(b)! - counts.get(a)!)[0];
+    for (const a of cluster) result.set(a, areaKeyOf(rep));
+    cluster = [];
+  };
+  for (const a of sorted) {
+    if (cluster.length && a - cluster[0] > 1.5) flush();
+    cluster.push(a);
+  }
+  flush();
+  return result;
+}
+
+export function groupAreas(deals: Pick<Deal, "exclusiveArea" | "kind" | "areaKey">[]): AreaType[] {
   const groups = new Map<number, { counts: Map<number, number>; trades: number }>();
   for (const d of deals) {
-    const key = areaKeyOf(d.exclusiveArea);
+    const key = d.areaKey;
     const g = groups.get(key) ?? { counts: new Map(), trades: 0 };
     g.counts.set(d.exclusiveArea, (g.counts.get(d.exclusiveArea) ?? 0) + 1);
     if (d.kind === "trade") g.trades++;

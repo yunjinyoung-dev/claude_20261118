@@ -1,5 +1,5 @@
 import "server-only";
-import { groupAreas } from "@/domain/area";
+import { clusterAreaKeys, groupAreas } from "@/domain/area";
 import type { ComplexDetailResponse, ComplexSearchResponse, ComplexSummary } from "@/domain/api";
 import { recentMonths, ymLabel } from "@/domain/dates";
 import { resolveQuery } from "@/domain/regions";
@@ -26,6 +26,7 @@ async function fetchMonths<T>(months: YearMonth[], load: (ym: YearMonth) => Prom
     if (r.status === "fulfilled") rows.push(...r.value);
     else {
       failed.push(ymLabel(months[i]));
+      console.warn(`[${label}] ${months[i]} 조회 실패:`, (r.reason as Error)?.message);
       firstError ??= r.reason;
     }
   });
@@ -92,23 +93,38 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
   const months = recentMonths(Math.min(Math.max(monthCount, 12), MAX_MONTHS));
   const [tr, rt] = await Promise.all([
     fetchMonths(months, (ym) => provider.getTrades(region.lawdCd, ym), "매매"),
-    fetchMonths(months, (ym) => provider.getRents(region.lawdCd, ym), "전월세"),
+    // 전월세가 통째로 실패해도(예: 활용신청 미승인) 매매 화면은 보여준다
+    fetchMonths(months, (ym) => provider.getRents(region.lawdCd, ym), "전월세").catch((e: unknown) => ({
+      rows: [] as RentRow[],
+      warnings: [
+        e instanceof TransactionApiError && e.code === "auth"
+          ? "전월세 실거래 API 인증에 실패해 전세 정보를 표시하지 못했습니다. 공공데이터포털에서 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 상태를 확인하세요."
+          : `전월세 조회 실패: ${(e as Error).message}`,
+      ],
+    })),
   ]);
 
-  const trades = tr.rows.filter((t) => t.complexId === id);
-  if (trades.length === 0) {
+  const matchedTrades = tr.rows.filter((t) => t.complexId === id);
+  if (matchedTrades.length === 0) {
     throw new NotFoundError(`최근 ${Math.round(months.length / 12)}년간 매매 거래가 없거나 존재하지 않는 단지입니다.`);
   }
   // 대표 메타데이터는 가장 최근 거래에서
-  const meta = [...trades].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const meta = [...matchedTrades].sort((a, b) => b.date.localeCompare(a.date))[0];
   const jibun = normalizeJibun(meta.jibun);
   const name = normalizeName(meta.aptNm);
   // 전월세 응답에는 aptSeq가 없을 수 있어 (법정동+지번) 또는 (법정동+단지명)으로도 매칭
-  const rents = rt.rows.filter(
+  const matchedRents = rt.rows.filter(
     (r) =>
       r.complexId === id ||
       (r.umdNm === meta.umdNm && ((jibun && normalizeJibun(r.jibun) === jibun) || normalizeName(r.aptNm) === name)),
   );
+
+  // 같은 평형의 미세한 면적 차이를 하나로 묶어 거래의 평형 키를 다시 매김
+  // (캐시에 들어 있는 원본 행은 건드리지 않도록 복사본에 적용)
+  const keyOf = clusterAreaKeys([...matchedTrades, ...matchedRents].map((d) => d.exclusiveArea));
+  const rekey = <T extends { exclusiveArea: number; areaKey: number }>(d: T): T => ({ ...d, areaKey: keyOf.get(d.exclusiveArea) ?? d.areaKey });
+  const trades = matchedTrades.map(rekey);
+  const rents = matchedRents.map(rekey);
 
   const complex: Complex = {
     id,

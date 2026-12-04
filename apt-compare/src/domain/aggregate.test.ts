@@ -21,3 +21,14 @@ describe("aggregate", () => {
     expect(y?.ratio).toBeCloseTo(0.1);
   });
 });
+
+import { clusterAreaKeys } from "./area";
+describe("clusterAreaKeys", () => {
+  it("1.5㎡ 이내는 같은 평형", () => {
+    const m = clusterAreaKeys([84.59, 84.97, 84.97, 59.96, 114.8, 115.2, 115.2]);
+    expect(m.get(84.59)).toBe(85);
+    expect(m.get(84.97)).toBe(85);
+    expect(m.get(59.96)).toBe(60);
+    expect(m.get(114.8)).toBe(115);
+  });
+});
