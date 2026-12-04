@@ -484,7 +484,9 @@
     });
   }
 
+  const HAS_EXEC = companies.some((c) => c.ex);
   function execHtml(co) {
+    if (!HAS_EXEC) return "";  // 임원 보수 자료를 아직 넣지 않은 배포
     const e = co.exec;
     if (!e || (!e.reg && !e.unreg)) return co.source === "snapshot" ? `<div class="panel"><h2>임원 vs 직원 보수</h2><p class="hint">사업보고서 「임원의 보수 등」에서 이 회사의 임원 보수 공시를 찾지 못했습니다.</p></div>` : "";
     const staff = co.s.all.avg;
@@ -884,8 +886,8 @@
     { id: "gap", t: "남녀 격차 작은 순", title: "남녀 임금격차가 작은 회사", key: "gap", dir: 1, sex: "all" },
     { id: "contract", t: "계약직 비율 낮은 순", title: "계약직 비율이 낮은 회사", key: "contract", dir: 1, sex: "all" },
     { id: "people", t: "직원 수", key: "people", dir: -1, sex: "all" },
-    { id: "exRatio", t: "임원/직원 보수 배율", title: "미등기임원 보수가 직원의 몇 배인 회사", key: "exRatio", dir: -1, sex: "all" },
-    { id: "exU", t: "미등기임원 보수", title: "미등기임원 1인 평균 보수", key: "exU", dir: -1, sex: "all" },
+    ...(!companies.some((c) => c.ex) ? [] : [{ id: "exRatio", t: "임원/직원 보수 배율", title: "미등기임원 보수가 직원의 몇 배인 회사", key: "exRatio", dir: -1, sex: "all" },
+    { id: "exU", t: "미등기임원 보수", title: "미등기임원 1인 평균 보수", key: "exU", dir: -1, sex: "all" }]),
     { id: "rev", t: "매출액", title: "매출액", key: "rev", dir: -1, sex: "all", fin: true },
     { id: "op", t: "영업이익", title: "영업이익", key: "op", dir: -1, sex: "all", fin: true },
     { id: "margin", t: "영업이익률", title: "영업이익률", key: "margin", dir: -1, sex: "all", fin: true },
