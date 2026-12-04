@@ -40,23 +40,24 @@
   const companies = SNAP.companies.map((c) => ({ ...c, key: c.corp_code, s: Calc.summarize(c.rows), source: "snapshot" }))
     .filter((c) => c.s.all.people > 0 && c.s.all.avg);
   // 임원 보수: [인원, 총액, 1인 평균] 공시 원본 단위 → 원 단위
-  function exPay(a) {
+  function exPay(a, cap) {
     if (!a) return null;
     const [n, total, avg] = a;
+    if (!n) return null;
     const t = Calc.scaleTotal(total, n);
-    let v = Calc.scaleAvg(avg), derived = false;
-    if (v === null && t !== null && n) { v = t / n; derived = true; }
-    else if (v !== null && t !== null && n) {
-      const r = t / n / v;
-      if (r > 3 || r < 0.33) { v = t / n; derived = true; } // 평균과 총액이 크게 어긋나면 총액 ÷ 인원
-    }
-    return n && v ? { n, total: t, avg: v, derived } : null;
+    const v = Calc.scaleAvg(avg), per = t !== null ? t / n : null;
+    const ok = (x) => x !== null && x >= 1e7 && x <= cap;  // 1인 연 1천만 원 ~ 상한
+    // 평균과 총액÷인원 중 현실적인 범위에 있는 값을 씁니다(한쪽만 단위를 잘못 적은 공시가 있음)
+    if (ok(v)) return { n, total: t, avg: v, derived: false };
+    if (ok(per)) return { n, total: t, avg: per, derived: true };
+    const any = v !== null ? v : per;
+    return any ? { n, total: t, avg: any, suspect: true } : null;
   }
   for (const c of companies) {
     if (!c.ex) continue;
-    c.exec = { reg: exPay(c.ex.g), unreg: exPay(c.ex.u), top: (c.ex.t || []).map(([nm, pos, amt]) => ({ nm, pos, amt: Calc.scaleAvg(amt) })) };
+    c.exec = { reg: exPay(c.ex.g, 1e11), unreg: exPay(c.ex.u, 5e9), top: (c.ex.t || []).map(([nm, pos, amt]) => ({ nm, pos, amt: Calc.scaleAvg(amt) })) };
     const u = c.exec.unreg;
-    c.exec.ratio = u && u.n >= 3 && c.s.all.avg ? u.avg / c.s.all.avg : null;
+    c.exec.ratio = u && !u.suspect && u.n >= 3 && c.s.all.avg && !c.s.suspect ? u.avg / c.s.all.avg : null;
   }
   const sizes = SNAP.sizes || [];
   const SIZE_LABEL = { "중견기업": "중견기업(추정)", "중소기업": "중소기업(추정)" };
@@ -501,7 +502,7 @@
       <div class="legend"><span><i style="background:var(--bench)"></i>직원</span><span><i style="background:var(--accent)"></i>미등기임원</span><span><i style="background:var(--s2)"></i>등기임원(사외이사 포함)</span></div>
       ${hbars(items)}
       ${top}
-      <div class="note"><b>미등기임원</b>은 등기하지 않은 상무·전무급 임원으로, 실무 임원 보수를 보기에 알맞습니다. <b>등기임원 평균</b>은 사내이사와 보수가 낮은 사외이사·감사위원이 섞인 평균입니다. 5억 원 이상 개인별 보수는 공시 의무가 있는 등기임원만 나옵니다(퇴직금이 포함된 경우가 있습니다).${(e.unreg && e.unreg.derived) || (e.reg && e.reg.derived) ? " 일부 평균은 공시 평균과 총액이 맞지 않아 총액 ÷ 인원으로 계산했습니다." : ""}</div></div>`;
+      <div class="note"><b>미등기임원</b>은 등기하지 않은 상무·전무급 임원으로, 실무 임원 보수를 보기에 알맞습니다. <b>등기임원 평균</b>은 사내이사와 보수가 낮은 사외이사·감사위원이 섞인 평균입니다. 5억 원 이상 개인별 보수는 공시 의무가 있는 등기임원만 나옵니다(퇴직금이 포함된 경우가 있습니다).${(e.unreg && e.unreg.derived) || (e.reg && e.reg.derived) ? " 일부 평균은 공시된 1인 평균이 단위가 맞지 않아 총액 ÷ 인원으로 계산했습니다." : ""}${(e.unreg && e.unreg.suspect) || (e.reg && e.reg.suspect) ? ` <span class="error">공시된 임원 보수 금액이 비정상적으로 커서(단위 오기로 보임) 배율 순위에서 뺐습니다. DART 원문으로 확인하세요.</span>` : ""}</div></div>`;
   }
 
   let finMetric = "rev", finCo = null;
@@ -930,7 +931,7 @@
 
     const cols = [
       { k: "avg", t: sexT + " 평균 급여", f: (c) => g(c).avg, fmt: eok },
-      { k: "exU", t: "미등기임원 평균", f: (c) => (c.exec && c.exec.unreg && c.exec.unreg.n >= 3 ? c.exec.unreg.avg : null), fmt: eok },
+      { k: "exU", t: "미등기임원 평균", f: (c) => (c.exec && c.exec.unreg && !c.exec.unreg.suspect && c.exec.unreg.n >= 3 ? c.exec.unreg.avg : null), fmt: eok },
       { k: "exRatio", t: "임원/직원 배율", f: (c) => (c.exec ? c.exec.ratio : null), fmt: (v) => (v ? v.toFixed(1) + "배" : "-") },
       ...(FIN || ["rev", "op", "margin"].includes(state.rankSort.key) ? [
         { k: "rev", t: `${SNAP.fiscal_year} 매출액`, f: (c) => finFY(c, "rev"), fmt: fmtM },
