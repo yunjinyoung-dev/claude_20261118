@@ -52,7 +52,7 @@ export function ComplexSearch() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="단지명 (예: 헬리오시티, 래미안, 서초 래미안)"
+          placeholder="단지명·주소 (예: 헬리오시티, 서초 래미안, 방화대로45길 32)"
           aria-label="단지 검색"
           className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />
@@ -114,7 +114,7 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
       </p>
       {data.complexes.length === 0 ? (
         <EmptyState title="조건에 맞는 단지가 없어요">
-          최근 12개월 동안 매매가 없는 단지는 검색되지 않습니다. 단지명을 줄여서 검색해 보세요.
+          최근 12개월 동안 매매가 없는 단지는 검색되지 않습니다. 단지명을 줄이거나 도로명주소(예: 방화대로45길 32)로 검색해 보세요.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
@@ -125,7 +125,9 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
                   <p className="truncate font-medium">{c.name}</p>
                   <p className="text-xs text-slate-500">
                     {regionLabel(c.region)} {c.umdNm}
+                    {c.jibun ? ` ${c.jibun}` : ""}
                     {c.buildYear ? ` · ${c.buildYear}년 준공` : ""}
+                    {c.roadAddress && <span className="block truncate text-slate-400">{c.roadAddress}</span>}
                   </p>
                 </div>
                 <span className="shrink-0 text-right text-xs text-slate-500">

@@ -17,6 +17,8 @@ const toSummary = (row: IndexRow, region: { lawdCd: string; sido: string; sigung
   buildYear: row[3] ?? undefined,
   tradeCount: row[4],
   lastDealDate: row[5] ?? undefined,
+  roadAddress: row[6] ?? undefined,
+  jibun: row[7] ?? undefined,
 });
 
 /** 한 지역(과 법정동)의 단지 전체, 거래 많은 순 */

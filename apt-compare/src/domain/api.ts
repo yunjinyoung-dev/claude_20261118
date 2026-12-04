@@ -17,6 +17,9 @@ export interface ComplexSummary {
   /** 최근 12개월 매매 건수 (해제 제외) */
   tradeCount: number;
   lastDealDate?: string;
+  /** 도로명주소 "방화대로45길 32" (전국 목록에 있을 때) */
+  roadAddress?: string;
+  jibun?: string;
 }
 
 export type ComplexSearchResponse =

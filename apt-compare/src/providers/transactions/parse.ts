@@ -110,9 +110,18 @@ function common(it: RawItem, lawdCd: string) {
     aptNm,
     umdNm,
     jibun,
-    roadNm: str(it.roadNm),
+    roadNm: roadWithNumber(it),
     buildYear: num(it.buildYear),
   };
+}
+
+/** 도로명 + 건물번호: "방화대로45길" + 00032 → "방화대로45길 32" */
+function roadWithNumber(it: RawItem): string | undefined {
+  const road = str(it.roadNm);
+  if (!road) return undefined;
+  const bon = num(it.roadNmBonbun);
+  const bu = num(it.roadNmBubun);
+  return bon ? `${road} ${bon}${bu ? `-${bu}` : ""}` : road;
 }
 
 export function toTradeRow(it: RawItem, lawdCd: string): TradeRow | null {

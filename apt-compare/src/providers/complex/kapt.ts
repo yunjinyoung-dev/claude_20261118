@@ -1,6 +1,6 @@
 import "server-only";
 import type { ComplexInfo } from "@/domain/api";
-import { matchKapt, type KaptListItem } from "@/domain/kapt-match";
+import { addressHasJibun, matchKapt, rankKapt, type KaptListItem } from "@/domain/kapt-match";
 import type { Complex } from "@/domain/types";
 import { cached, createLimiter } from "@/server/cache";
 import { parseResponse, type RawItem } from "@/providers/transactions/parse";
@@ -95,13 +95,26 @@ export class KaptComplexInfoProvider {
   }
 
   /** 실패해도 던지지 않고 상태로 돌려준다 (상세 화면은 그대로 보여야 하므로) */
-  async lookup(complex: Pick<Complex, "name" | "umdNm" | "region">): Promise<ComplexInfo> {
+  async lookup(complex: Pick<Complex, "name" | "umdNm" | "region" | "jibun">): Promise<ComplexInfo> {
     if (Date.now() - this.authFailedAt < 10 * 60_000) return unavailableAuth;
     try {
       const list = await this.listSigungu(complex.region.lawdCd);
-      const m = matchKapt(complex, list);
+      // 1) 같은 동에서 이름이 비슷한 후보 3곳의 주소를 열어 실거래 지번과 같은 곳을 고른다 (가장 확실)
+      let m: { item: KaptListItem; score: number } | null = null;
+      let b: RawItem | undefined;
+      if (complex.jibun) {
+        const top = rankKapt(complex, list).filter((c) => c.sameDong && c.score >= 20).slice(0, 3);
+        const infos = await Promise.all(top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)));
+        const i = infos.findIndex((info) => addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun));
+        if (i >= 0) {
+          m = { item: top[i].item, score: 100 };
+          b = infos[i];
+        }
+      }
+      // 2) 주소로 못 찾으면 이름만으로
+      m ??= matchKapt(complex, list);
       if (!m) return { status: "not_matched", message: "공동주택 단지정보에서 같은 단지를 찾지 못했어요." };
-      const b = await this.basis(m.item.kaptCode);
+      b ??= await this.basis(m.item.kaptCode);
       const n = (s?: string) => (s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : undefined);
       const households = n(b.kaptdaCnt) ?? n(b.hoCnt);
       if (!households) return { status: "not_matched", message: "단지정보에 세대수가 없어요." };

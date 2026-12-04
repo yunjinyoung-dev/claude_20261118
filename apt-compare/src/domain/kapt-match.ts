@@ -16,6 +16,8 @@ export interface KaptListItem {
 
 export const normKaptName = (s: string) =>
   s
+    // 지번 꼬리표 "(875번지)", "(894-0)"는 이름이 아님
+    .replace(/\(\s*\d+(?:-\d+)?\s*(?:번지)?\s*\)/g, "")
     .replace(/[\s·.\-_,()]/g, "")
     .replace(/아파트$|apt$/i, "")
     .toLowerCase();
@@ -62,7 +64,8 @@ export function nameScore(a: string, b: string): number {
   if (x.includes(y) || y.includes(x)) return 90 - Math.min(20, Math.abs(x.length - y.length) * 2) - oneSided;
   const sx = stem(x);
   const sy = stem(y);
-  if (sx && sy && (sx === sy || sx.includes(sy) || sy.includes(sx))) return 70;
+  // 번호 뗀 몸통이 너무 짧으면("방화2단지" → "방화") 동네 이름일 뿐이라 쓰지 않음
+  if (Math.min(sx.length, sy.length) >= 4 && (sx === sy || sx.includes(sy) || sy.includes(sx))) return 70;
   return Math.round(dice(x, y) * 60);
 }
 
@@ -71,18 +74,32 @@ export function nameScore(a: string, b: string): number {
  * 이름이 똑같지 않은데 2등과 점수 차가 거의 없으면(같은 동에 비슷한 단지가 여럿) 틀릴 수 있어 고르지 않는다.
  */
 export function matchKapt(target: { name: string; umdNm: string }, candidates: KaptListItem[]): { item: KaptListItem; score: number } | null {
-  // "조치원읍 신흥리"처럼 읍면+리로 오면 둘 중 하나만 맞아도 같은 동으로 본다
-  const parts = new Set(target.umdNm.trim().split(/\s+/));
-  const scored = candidates
-    .map((c) => {
-      const sameDong = parts.has(c.as3?.trim() ?? "") || parts.has(c.as4?.trim() ?? "");
-      return { item: c, score: nameScore(target.name, c.kaptName) - (sameDong ? 0 : 25) };
-    })
-    .sort((a, b) => b.score - a.score);
+  const scored = rankKapt(target, candidates);
   const [best, second] = scored;
   if (!best || best.score < 45) return null;
   if (best.score < 100 && second && second.item.kaptCode !== best.item.kaptCode && best.score - second.score < 5) return null;
   return best;
+}
+
+/** 이름 점수순 후보 (같은 법정동이 아니면 25점 감점) */
+export function rankKapt(target: { name: string; umdNm: string }, candidates: KaptListItem[]): { item: KaptListItem; score: number; sameDong: boolean }[] {
+  // "조치원읍 신흥리"처럼 읍면+리로 오면 둘 중 하나만 맞아도 같은 동으로 본다
+  const parts = new Set(target.umdNm.trim().split(/\s+/));
+  return candidates
+    .map((c) => {
+      const sameDong = parts.has(c.as3?.trim() ?? "") || parts.has(c.as4?.trim() ?? "");
+      return { item: c, score: nameScore(target.name, c.kaptName) - (sameDong ? 0 : 25), sameDong };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+/** K-apt 주소("서울특별시 강서구 방화동 875 방화동부센트레빌")에 실거래 지번이 들어 있는지 */
+export function addressHasJibun(kaptAddr: string | undefined, umdNm: string, jibun: string | undefined): boolean {
+  if (!kaptAddr || !jibun) return false;
+  const dong = umdNm.trim().split(/\s+/).pop()!;
+  const j = jibun.trim().replace(/^산\s*/, "산");
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${esc(dong)}\\s+${esc(j)}(?![0-9-])`).test(kaptAddr);
 }
 
 /** 이 점수 이상이면 확실, 아래면 화면에 "추정" 표시 */

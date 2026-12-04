@@ -74,13 +74,13 @@ const hash = (s) => {
 const norm = (s) => (s ?? "").replace(/[\s()·.\-]/g, "").toLowerCase();
 
 const RETRY = process.argv.includes("--retry-failed");
-const OUT = new URL("src/data/complex-index.json", root);
+const OUT = new URL(process.env.INDEX_OUT ?? "src/data/complex-index.json", root);
 const complexes = new Map();
 let jobs = regions.flatMap((r) => months.map((ym) => ({ lawdCd: r.lawdCd, ym })));
 if (RETRY) {
   // 이전 결과에서 실패한 달만 다시 받아 기존 목록에 더한다 (실패한 달은 집계에 안 들어갔으므로 중복 없음)
   const prev = JSON.parse(readFileSync(OUT, "utf8"));
-  for (const [id, name, umdNm, buildYear, count, last] of prev.items) complexes.set(id, { id, name, umdNm, buildYear: buildYear ?? 0, count, last: last ?? "" });
+  for (const [id, name, umdNm, buildYear, count, last, road, jibun] of prev.items) complexes.set(id, { id, name, umdNm, buildYear: buildYear ?? 0, count, last: last ?? "", road: road ?? "", jibun: jibun ?? "" });
   jobs = prev.failed.map((f) => {
     const [lawdCd, ym] = f.split(":")[0].split("/");
     return { lawdCd, ym };
@@ -101,7 +101,12 @@ async function worker() {
         if (!name) continue;
         const id = it.aptSeq?.trim() || `${lawdCd}-x${hash(`${it.umdNm?.trim()}|${(it.jibun ?? "").replace(/\s/g, "")}|${norm(name)}`)}`;
         const date = `${it.dealYear}-${String(it.dealMonth).padStart(2, "0")}-${String(it.dealDay).padStart(2, "0")}`;
-        const c = complexes.get(id) ?? { id, name, umdNm: it.umdNm?.trim() ?? "", buildYear: Number(it.buildYear) || 0, count: 0, last: "" };
+        const c = complexes.get(id) ?? { id, name, umdNm: it.umdNm?.trim() ?? "", buildYear: Number(it.buildYear) || 0, count: 0, last: "", road: "", jibun: "" };
+        // 도로명주소 "방화대로45길 32" (본번-부번), 지번 "875"
+        const bon = Number(it.roadNmBonbun) || 0;
+        const bu = Number(it.roadNmBubun) || 0;
+        if (!c.road && it.roadNm?.trim() && bon) c.road = `${it.roadNm.trim()} ${bon}${bu ? `-${bu}` : ""}`;
+        if (!c.jibun && it.jibun?.trim()) c.jibun = it.jibun.trim();
         if (it.cdealType?.trim() !== "O") {
           c.count++;
           if (date > c.last) {
@@ -128,11 +133,11 @@ if (fatal) {
 
 const items = [...complexes.values()]
   .sort((a, b) => a.id.localeCompare(b.id))
-  .map((c) => [c.id, c.name, c.umdNm, c.buildYear || null, c.count, c.last || null]);
+  .map((c) => [c.id, c.name, c.umdNm, c.buildYear || null, c.count, c.last || null, c.road || null, c.jibun || null]);
 const out = {
   builtAt: new Date().toISOString(),
   months: [months[0], months.at(-1)],
-  fields: ["id", "name", "umdNm", "buildYear", "tradeCount12m", "lastDealDate"],
+  fields: ["id", "name", "umdNm", "buildYear", "tradeCount12m", "lastDealDate", "roadAddress", "jibun"],
   failed,
   items,
 };

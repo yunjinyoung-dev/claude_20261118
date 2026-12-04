@@ -82,7 +82,7 @@ export async function searchComplexes(query: string, lawdCd?: string): Promise<C
   }
   if (regions.length === 0) {
     return provider.name === "molit"
-      ? { status: "not_found", message: `'${query}'에 맞는 단지를 찾지 못했어요. 최근 1년간 매매 거래가 있었던 단지만 검색됩니다. 단지명 일부만 넣어 보세요.` }
+      ? { status: "not_found", message: `'${query}'에 맞는 단지를 찾지 못했어요. 최근 1년간 매매 거래가 있었던 단지만 검색됩니다. 단지명 일부만 넣거나 도로명주소(예: 방화대로45길 32)로 찾아 보세요.` }
       : { status: "need_region", message: "지역명(구·시·군 또는 동)을 함께 입력해 주세요. 예: 마포 래미안, 잠실 엘스" };
   }
   if (regions.length > 1) {
@@ -96,7 +96,7 @@ export async function searchComplexes(query: string, lawdCd?: string): Promise<C
   for (const t of rows) {
     const s =
       map.get(t.complexId) ??
-      ({ id: t.complexId, name: t.aptNm, umdNm: t.umdNm, region: toRegion(region), buildYear: t.buildYear, tradeCount: 0 } as ComplexSummary);
+      ({ id: t.complexId, name: t.aptNm, umdNm: t.umdNm, region: toRegion(region), buildYear: t.buildYear, tradeCount: 0, roadAddress: t.roadNm, jibun: t.jibun } as ComplexSummary);
     if (!t.canceled) {
       s.tradeCount++;
       if (!s.lastDealDate || t.date > s.lastDealDate) s.lastDealDate = t.date;
