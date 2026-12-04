@@ -1,0 +1,79 @@
+import "server-only";
+import { buildDigest, dedupe, type DigestOptions } from "@/domain/news";
+import { todayKST } from "@/domain/dates";
+import type { NewsArticle, NewsDigest } from "@/domain/types";
+import { NEWS_KEYWORDS, NEWS_REVALIDATE_SECONDS } from "@/providers/news/keywords";
+import { NaverNewsProvider } from "@/providers/news/naver";
+import { RssNewsProvider } from "@/providers/news/rss";
+import { SampleNewsProvider } from "@/providers/news/sample";
+import { NewsApiError, type NewsProvider } from "@/providers/news/types";
+import { cached } from "./cache";
+import { serverEnv } from "./env";
+
+function providers(): NewsProvider[] {
+  const list: NewsProvider[] = [];
+  const id = serverEnv.naverClientId();
+  const secret = serverEnv.naverClientSecret();
+  if (id && secret) list.push(new NaverNewsProvider(id, secret));
+  // 확장: NEWS_RSS_FEEDS="언론사|URL,언론사|URL"
+  for (const entry of (process.env.NEWS_RSS_FEEDS ?? "").split(",").filter(Boolean)) {
+    const [press, url] = entry.split("|");
+    if (press && url) list.push(new RssNewsProvider(press.trim(), url.trim()));
+  }
+  if (list.length === 0 && process.env.USE_SAMPLE_DATA === "1") list.push(new SampleNewsProvider());
+  return list;
+}
+
+interface Collected {
+  articles: NewsArticle[];
+  fetchedAt: string;
+  warnings: string[];
+  failedAll: boolean;
+  firstError?: string;
+}
+
+/** 모든 제공자 × 검색어를 병렬 호출 (10분 캐시). 일부 실패는 warnings로만 남긴다. */
+function collect(list: NewsProvider[]): Promise<Collected> {
+  return cached(`news:${list.map((p) => p.name).join(",")}`, NEWS_REVALIDATE_SECONDS, async () => {
+    // 어제 0시(KST)까지 넘겨 받아야 "어제 대비" 계산이 가능
+    const since = new Date(`${todayKST(new Date(Date.now() - 86400_000))}T00:00:00+09:00`).toISOString();
+    const jobs = list.flatMap((p) => NEWS_KEYWORDS.map(({ keyword }) => ({ p, keyword })));
+    const results = await Promise.allSettled(jobs.map(({ p, keyword }) => p.fetch({ keyword, limit: 1000, since })));
+    const warnings: string[] = [];
+    const raw: NewsArticle[] = [];
+    let firstError: string | undefined;
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") raw.push(...r.value);
+      else {
+        const msg = r.reason instanceof NewsApiError ? r.reason.message : String(r.reason);
+        firstError ??= msg;
+        warnings.push(`'${jobs[i].keyword}' 기사 수집 실패`);
+        console.warn(`[news] ${jobs[i].p.name}/${jobs[i].keyword}:`, msg);
+      }
+    });
+    const failedAll = results.every((r) => r.status === "rejected");
+    if (failedAll) throw new NewsApiError(firstError ?? "뉴스를 불러오지 못했습니다.", "upstream"); // 실패는 캐시하지 않음
+    return { articles: dedupe(raw), fetchedAt: new Date().toISOString(), warnings, failedAll, firstError };
+  });
+}
+
+const EMPTY = { articles: [], categoryCounts: { all: 0, realestate: 0, rate_loan: 0, policy: 0, subscription: 0 }, topKeywords: [], todayCount: 0, yesterdayCount: 0, warnings: [] };
+
+/** 화면용 뉴스. 어떤 경우에도 throw하지 않는다 (뉴스가 실패해도 대시보드는 정상 동작) */
+export async function getNewsDigest(opts: DigestOptions): Promise<NewsDigest> {
+  const list = providers();
+  if (list.length === 0) {
+    return {
+      ...EMPTY,
+      status: "not_configured",
+      message: "뉴스 API 키가 설정되지 않았습니다. NAVER_CLIENT_ID / NAVER_CLIENT_SECRET을 설정하세요.",
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+  try {
+    const c = await collect(list);
+    return buildDigest(c.articles, { fetchedAt: c.fetchedAt, warnings: c.warnings }, opts);
+  } catch (e) {
+    return { ...EMPTY, status: "error", message: (e as Error).message, fetchedAt: new Date().toISOString() };
+  }
+}

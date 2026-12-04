@@ -1,0 +1,198 @@
+import { CATEGORY_TITLE_RULES, NEWS_KEYWORDS } from "@/providers/news/keywords";
+import { todayKST } from "./dates";
+import type { NewsArticle, NewsCategory, NewsDigest } from "./types";
+
+/* ───────────── 정리 ───────────── */
+
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", middot: "·", hellip: "…",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
+};
+
+/** 검색 API가 주는 <b>강조</b> 태그·HTML 엔티티 제거 */
+export function stripHtml(s: string): string {
+  return s
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+        return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      }
+      return ENTITIES[e.toLowerCase()] ?? m;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** 중복 판별용 URL: 프로토콜·www·끝 슬래시·utm 파라미터 제거 (기사 번호가 든 쿼리는 유지) */
+export function normalizeUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    for (const k of [...u.searchParams.keys()]) if (/^(utm_|fbclid|gclid)/i.test(k)) u.searchParams.delete(k);
+    const host = u.hostname.replace(/^(www|m)\./, "");
+    return `${host}${u.pathname.replace(/\/$/, "")}${u.search}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/** 중복 판별용 제목: [단독]·(종합) 같은 말머리, 공백·문장부호 제거 */
+export function titleKey(title: string): string {
+  return title
+    .replace(/^(\s*[\[(【<][^\])】>]{1,8}[\])】>]\s*)+/, "")
+    .replace(/[^0-9a-zA-Z가-힣]/g, "")
+    .toLowerCase();
+}
+
+/** 짧은 해시 (기사 ID) */
+export function hashId(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0;
+  for (let i = 0; i < s.length; i++) {
+    h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619);
+    h2 = (h2 * 31 + s.charCodeAt(i)) | 0;
+  }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+
+/* ───────────── 분류 ───────────── */
+
+const KEYWORD_CATEGORIES = new Map(NEWS_KEYWORDS.map((k) => [k.keyword, k.categories]));
+
+/** 수집 검색어의 기본 카테고리 + 제목 단어 규칙 */
+export function categorize(title: string, matchedKeywords: string[]): NewsCategory[] {
+  const set = new Set<NewsCategory>();
+  for (const k of matchedKeywords) for (const c of KEYWORD_CATEGORIES.get(k) ?? []) set.add(c);
+  for (const [cat, words] of Object.entries(CATEGORY_TITLE_RULES) as [NewsCategory, string[]][]) {
+    if (words.some((w) => title.includes(w))) set.add(cat);
+  }
+  return [...set];
+}
+
+/**
+ * 여러 검색어 결과 합치기: 원문 URL 또는 정리된 제목이 같으면 하나로 보고
+ * 검색어·카테고리를 합친다. 최신순 정렬.
+ */
+export function dedupe(articles: NewsArticle[]): NewsArticle[] {
+  const byUrl = new Map<string, NewsArticle>();
+  const byTitle = new Map<string, NewsArticle>();
+  const out: NewsArticle[] = [];
+  for (const a of articles) {
+    const u = normalizeUrl(a.url);
+    const t = titleKey(a.title);
+    const dup = byUrl.get(u) ?? (t.length >= 8 ? byTitle.get(t) : undefined);
+    if (dup) {
+      dup.matchedKeywords = [...new Set([...dup.matchedKeywords, ...a.matchedKeywords])];
+      continue;
+    }
+    const copy = { ...a, matchedKeywords: [...a.matchedKeywords] };
+    byUrl.set(u, copy);
+    if (t.length >= 8) byTitle.set(t, copy);
+    out.push(copy);
+  }
+  for (const a of out) a.categories = categorize(a.title, a.matchedKeywords);
+  return out.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+}
+
+/* ───────────── 키워드 ───────────── */
+
+const PARTICLES = ["으로", "에서", "까지", "부터", "에게", "보다", "처럼", "에도", "에는", "이라", "라고", "은", "는", "이", "가", "을", "를", "에", "의", "도", "로", "와", "과", "만"];
+const STOPWORDS = new Set([
+  "기자", "뉴스", "속보", "단독", "종합", "오늘", "내일", "어제", "올해", "지난해", "작년", "지난", "이번", "최근", "관련",
+  "대비", "위해", "통해", "대한", "따른", "이후", "만에", "사진", "포토", "영상", "그래픽", "주간", "전망", "분석", "발표",
+  "가능", "예정", "우려", "논란", "개월", "시장", "업계", "정부", "있다", "없다", "한다", "했다", "된다", "이상", "이하",
+  ...NEWS_KEYWORDS.flatMap((k) => k.keyword.split(" ")),
+  "대출", "규제", "예시",
+]);
+
+function tokenize(title: string): string[] {
+  const tokens = title.split(/[^0-9A-Za-z가-힣]+/).filter(Boolean);
+  const out = new Set<string>();
+  for (let t of tokens) {
+    if (/\d/.test(t)) continue;
+    for (const p of PARTICLES) {
+      if (t.endsWith(p) && t.length - p.length >= 2) {
+        t = t.slice(0, -p.length);
+        break;
+      }
+    }
+    if (t.length < 2 || STOPWORDS.has(t)) continue;
+    out.add(t);
+  }
+  return [...out];
+}
+
+/** 제목에 가장 많이 등장한 단어 (기사당 1회) */
+export function topKeywords(titles: string[], n = 5): { word: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const t of titles) for (const w of tokenize(t)) counts.set(w, (counts.get(w) ?? 0) + 1);
+  return [...counts]
+    .filter(([, c]) => c >= 2)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, n)
+    .map(([word, count]) => ({ word, count }));
+}
+
+/* ───────────── 관심지역 ───────────── */
+
+/** "서울 마포구" + "아현동" → ["마포구", "마포", "아현동"] (두 글자 미만·한 글자 줄임은 제외) */
+export function interestTermsFrom(regionLabel: string, umdNm?: string): string[] {
+  const parts = regionLabel.split(" ").slice(1); // 시도 제외
+  const terms = new Set<string>();
+  for (const p of parts) {
+    if (p.length >= 2) terms.add(p);
+    const short = p.replace(/[시군구]$/, "");
+    if (short.length >= 2 && short !== p) terms.add(short);
+  }
+  if (umdNm && umdNm.length >= 3) terms.add(umdNm);
+  return [...terms];
+}
+
+/* ───────────── 다이제스트 ───────────── */
+
+const kstDateOf = (iso: string) => todayKST(new Date(iso));
+
+export interface DigestOptions {
+  interest?: string[];
+  /** 키워드 칩 필터 */
+  word?: string;
+  limit?: number;
+  now?: Date;
+}
+
+/** 수집·중복 제거된 전체 기사 → 화면용 다이제스트 */
+export function buildDigest(
+  all: NewsArticle[],
+  base: Pick<NewsDigest, "fetchedAt" | "warnings">,
+  { interest = [], word, limit = 120, now = new Date() }: DigestOptions = {},
+): NewsDigest {
+  const today = todayKST(now);
+  const yesterday = todayKST(new Date(now.getTime() - 86400_000));
+  const todays = all.filter((a) => kstDateOf(a.publishedAt) === today);
+  const categoryCounts = { all: todays.length, realestate: 0, rate_loan: 0, policy: 0, subscription: 0 };
+  for (const a of todays) for (const c of a.categories) categoryCounts[c]++;
+
+  const withInterest = (a: NewsArticle): NewsArticle => {
+    const hit = interest.filter((t) => a.title.includes(t));
+    return hit.length ? { ...a, interest: hit } : a;
+  };
+  const pool = (word ? all.filter((a) => a.title.includes(word)) : all).map(withInterest);
+  // 관심지역 기사(최신 5건)를 먼저, 나머지는 최신순
+  const interestFirst = pool.filter((a) => a.interest).slice(0, 5);
+  const ids = new Set(interestFirst.map((a) => a.id));
+  const articles = [...interestFirst, ...pool.filter((a) => !ids.has(a.id))].slice(0, limit);
+
+  return {
+    status: "ok",
+    articles,
+    categoryCounts,
+    topKeywords: topKeywords(todays.map((a) => a.title)),
+    todayCount: todays.length,
+    // 공정한 비교를 위해 어제도 "지금과 같은 시각까지"만 센다
+    yesterdayCount: all.filter(
+      (a) => kstDateOf(a.publishedAt) === yesterday && new Date(a.publishedAt).getTime() <= now.getTime() - 86400_000,
+    ).length,
+    fetchedAt: base.fetchedAt,
+    warnings: base.warnings,
+  };
+}

@@ -14,7 +14,7 @@ export const serverEnv = {
 
 export function configStatus() {
   return {
-    molit: Boolean(serverEnv.dataGoKrKey()),
+    molit: Boolean(serverEnv.dataGoKrKey()) && process.env.USE_SAMPLE_DATA !== "1",
     naverNews: Boolean(serverEnv.naverClientId() && serverEnv.naverClientSecret()),
   };
 }

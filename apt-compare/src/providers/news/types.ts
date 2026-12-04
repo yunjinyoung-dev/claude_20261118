@@ -15,6 +15,17 @@ export interface NewsProvider {
 
 export interface NewsQuery {
   keyword: string;
-  /** 최대 건수 (네이버 API는 100이 상한) */
+  /** 최대 건수 (네이버 API는 한 번에 100건, 최대 1,000건까지 페이지 조회) */
   limit: number;
+  /** 이 시각(ISO)보다 오래된 기사가 나오면 더 이상 페이지를 넘기지 않음 */
+  since?: string;
+}
+
+export class NewsApiError extends Error {
+  constructor(
+    message: string,
+    public readonly code: "missing_key" | "auth" | "quota" | "upstream" | "network",
+  ) {
+    super(message);
+  }
 }

@@ -127,13 +127,21 @@ export interface NewsArticle {
   matchedKeywords: string[];
   /** 제공자 이름 ("naver", "rss:한경" ...) */
   provider: string;
+  /** 제목에 들어간 내 관심지역 이름 (응답 시 계산) */
+  interest?: string[];
 }
 
 export interface NewsDigest {
+  status: "ok" | "not_configured" | "error";
+  /** status가 ok가 아닐 때 안내 문구 */
+  message?: string;
   articles: NewsArticle[];
+  /** 전체 수집 기사 중 카테고리별 오늘 기사 수 */
+  categoryCounts: Record<NewsCategory | "all", number>;
   /** 오늘 기사 제목에서 뽑은 상위 키워드 */
   topKeywords: { word: string; count: number }[];
   todayCount: number;
+  /** 어제 0시 ~ 어제 같은 시각까지 */
   yesterdayCount: number;
   fetchedAt: string;
   /** 일부 제공자/키워드가 실패한 경우 경고 (전체 실패 시에도 200 + 빈 목록) */

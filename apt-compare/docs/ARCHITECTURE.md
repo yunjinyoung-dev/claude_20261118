@@ -11,13 +11,13 @@ apt-compare/
 └─ src/
    ├─ app/                       ── 화면 + Route Handler (Next.js App Router)
    │  ├─ layout.tsx, globals.css ✅
-   │  ├─ page.tsx                ✅(임시) → 3단계 메인 대시보드
+   │  ├─ page.tsx                ✅ 메인 대시보드 (검색 → 뉴스 → 최근 본 단지)
    │  ├─ complex/[id]/page.tsx  ✅ 단지 상세 (?years=1|3|5&area=85)
    │  ├─ compare/page.tsx           4단계 비교  (?ids=11440-123,11650-45&area=85)
    │  └─ api/                    ── 외부 API는 전부 여기서만 호출 (키 노출 없음)
    │     ├─ complexes/route.ts   ✅ 단지 검색 ?q=마포 래미안[&lawdCd=11440]
    │     ├─ complexes/[id]/route.ts ✅ 단지 정보 + 매매·전월세 거래 (?years=1~5)
-   │     └─ news/route.ts           3단계 뉴스 다이제스트
+   │     └─ news/route.ts        ✅ 뉴스 다이제스트 ?interest=마포구,마포&word=재건축
    ├─ domain/                    ── 순수 로직 (React·fetch 없음 → 단위 테스트 쉬움)
    │  ├─ types.ts                ✅ 핵심 모델
    │  ├─ format.ts               ✅ 억/만원, %, "n분 전"
@@ -37,10 +37,11 @@ apt-compare/
    │  └─ news/
    │     ├─ types.ts             ✅ NewsProvider
    │     ├─ keywords.ts          ✅ 검색어·탭·카테고리 규칙
-   │     ├─ naver.ts                3단계 NaverNewsProvider
-   │     ├─ rss.ts                  (확장) RssNewsProvider
-   │     ├─ press.ts                3단계 원문 도메인 → 언론사명
-   │     └─ aggregate.ts            3단계 병렬 호출·중복 제거·정렬·키워드 집계
+   │     ├─ naver.ts             ✅ NaverNewsProvider (최대 1,000건/검색어, 어제 0시까지)
+   │     ├─ rss.ts               ✅ RssNewsProvider (기본 꺼짐, NEWS_RSS_FEEDS로 켬)
+   │     ├─ sample.ts            ✅ 예시 기사 (USE_SAMPLE_DATA=1 + 키 없음)
+   │     ├─ press.ts             ✅ 원문 도메인 → 언론사명
+   │     (병렬 수집·10분 캐시: server/news-service.ts, 중복 제거·분류·키워드: domain/news.ts)
    ├─ server/
    │  ├─ env.ts                  ✅ 서버 전용 키 접근 (server-only)
    │  ├─ cache.ts                ✅ 월 단위 캐시 정책 + 동시 호출 제한
