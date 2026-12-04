@@ -27,6 +27,8 @@ import { ErrorState, Notice } from "@/components/ui/States";
 import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 import { DealTable } from "./DealTable";
 import { ListingPanel } from "./ListingPanel";
+import { ComplexInsights } from "@/components/insights/ComplexInsights";
+import { useManualListings } from "@/providers/listings/manual";
 import { PriceChart } from "./PriceChart";
 
 const PERIODS = [1, 3, 5] as const;
@@ -75,6 +77,19 @@ export function ComplexDetail({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period, fetchData]);
 
+  // 전고점 계산용: 화면이 뜬 뒤 5년 자료를 뒤에서 이어 받는다 (실패해도 3년 기준으로 계속 표시)
+  const [loadingLonger, setLoadingLonger] = useState(false);
+  useEffect(() => {
+    if (load.kind !== "ok" || load.years >= 5 || loadingLonger) return;
+    setLoadingLonger(true);
+    fetch(`/api/complexes/${encodeURIComponent(id)}?years=5`)
+      .then(async (r) => (r.ok ? ((await r.json()) as ComplexDetailResponse) : null))
+      .then((d) => d && setLoad((prev) => (prev.kind === "ok" && prev.years < 5 ? { kind: "ok", data: d, years: 5 } : prev)))
+      .catch(() => {})
+      .finally(() => setLoadingLonger(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load.kind === "ok" ? load.years : 0, id]);
+
   const setQuery = (patch: Record<string, string | number>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) next.set(k, String(v));
@@ -95,6 +110,7 @@ export function ComplexDetail({ id }: { id: string }) {
 
   useRecordRecent(complex ? { id: complex.id, name: complex.name, regionLabel: regionLabel(complex.region), umdNm: complex.umdNm } : null);
   const [meta, setMeta] = useComplexMeta(id);
+  const listings = useManualListings(id);
 
   const view = useMemo(() => {
     if (!data) return null;
@@ -224,8 +240,11 @@ export function ComplexDetail({ id }: { id: string }) {
         {refetching ? <Skeleton className="h-64 sm:h-72" /> : <PriceChart data={view.series} />}
       </section>
 
+      {/* 인사이트 */}
+      <ComplexInsights key={areaKey} data={data!} areaKey={areaKey} listings={listings} loadingLonger={loadingLonger} />
+
       {/* 매물 호가 */}
-      <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <section id="listings" className="scroll-mt-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <h2 className="mb-3 font-semibold">
           현재 매물 호가 <span className="text-xs font-normal text-slate-500">{area ? `${area.key}㎡` : ""} · 직접 입력</span>
         </h2>

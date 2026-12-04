@@ -19,6 +19,8 @@ import { toast } from "@/components/ui/Toast";
 import { CompareChart, type ChartSeries } from "./CompareChart";
 import { CompareTable, type TableColumn } from "./CompareTable";
 import { useComplexDetails } from "./useComplexDetails";
+import { columnMetrics } from "./columnMetrics";
+import { CompareInsights } from "./CompareInsights";
 
 const PERIODS = [1, 3, 5] as const;
 type Metric = "price" | "pyeong";
@@ -210,6 +212,12 @@ export function CompareView() {
             ) : (
               <CompareChart months={months} series={series} unit={metric === "pyeong" ? "전용 3.3㎡당" : "거래가"} />
             )}
+          </section>
+
+          {/* 인사이트 */}
+          <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+            <h2 className="mb-3 font-semibold">인사이트</h2>
+            <CompareInsights metrics={columns.map(columnMetrics).filter((m) => m != null)} />
           </section>
 
           {/* 표 */}

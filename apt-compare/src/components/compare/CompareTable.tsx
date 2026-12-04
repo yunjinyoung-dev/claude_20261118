@@ -9,6 +9,10 @@ import type { AreaType, Listing } from "@/domain/types";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { DetailState } from "./useComplexDetails";
+import { columnMetrics } from "./columnMetrics";
+import { ASKING_GAP_FORMULA, JEONSE_FORMULA, PEAK_FORMULA } from "@/domain/metrics/insights";
+import { formatPercent } from "@/domain/format";
+import { Delta } from "@/components/ui/Delta";
 
 export interface TableColumn {
   id: string;
@@ -101,6 +105,34 @@ export function CompareTable({
             입력하기
           </Link>
         ),
+    },
+    {
+      label: "호가 괴리율",
+      formula: ASKING_GAP_FORMULA,
+      cell: (c) => <Delta ratio={columnMetrics(c)?.askingGap} />,
+    },
+    {
+      label: "1년 전 대비",
+      formula: "최근 3개월 매매 중위가 vs 1년 전 같은 3개월 중위가",
+      cell: (c) => <Delta ratio={columnMetrics(c)?.yoy} />,
+    },
+    {
+      label: "전고점 회복률",
+      formula: PEAK_FORMULA + " 비교 화면은 불러온 기간(기본 3년) 안에서 계산합니다.",
+      cell: (c) => formatPercent(columnMetrics(c)?.recovery),
+    },
+    {
+      label: "전세가율",
+      formula: JEONSE_FORMULA,
+      cell: (c) => formatPercent(columnMetrics(c)?.jeonseRatio),
+    },
+    {
+      label: "1년 거래량",
+      formula: "최근 12개월 매매 건수, 단지 전체 평형 (해제 제외)",
+      cell: (c) => {
+        const v = columnMetrics(c)?.volume12;
+        return v == null ? "-" : `${v}건`;
+      },
     },
     ...(["low", "mid", "high"] as FloorBand[]).map((band) => ({
       label: `${FLOOR_BAND_LABEL[band]} 시세`,

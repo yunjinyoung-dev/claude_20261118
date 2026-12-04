@@ -26,7 +26,7 @@ apt-compare/
    │  ├─ regions.ts              ✅ 검색어 → 시군구·법정동·단지명 분해
    │  ├─ dates.ts, api.ts        ✅ 날짜 유틸, API 응답 타입
    │  ├─ compare.ts, palette.ts  ✅ 비교 URL 형식, 가까운 평형, 단지 색
-   │  └─ metrics/                ✅ floor.ts(층별 시세) / 5단계 인사이트 계산
+   │  └─ metrics/                ✅ floor.ts(층별 시세), insights.ts(호가 괴리율·전고점·전세가율·거래량·층 보정·가성비·예산·비교 문장)
    ├─ providers/                 ── 외부 데이터 소스 (인터페이스 + 구현)
    │  ├─ transactions/types.ts   ✅ TransactionProvider
    │  │  ├─ molit.ts, parse.ts   ✅ 국토부 실거래 (매매·전월세, XML/JSON)
@@ -52,7 +52,7 @@ apt-compare/
    │     ✅ local.ts, recent.ts(최근 본 단지), complex-meta.ts(세대수 직접 입력) · compare.ts(비교함, 최대 5개, 색 고정)
    └─ components/
       ├─ ui/                        Skeleton, Toast, FormulaTip(계산식 툴팁), Empty/ErrorState, Delta(▲▼)
-      ├─ search/  complex/  news/  compare/  insights/
+      ├─ search/  complex/  news/  compare/  insights/(✅ 인사이트 카드·예산 계산기)
 ```
 
 ## 2. 데이터 흐름
