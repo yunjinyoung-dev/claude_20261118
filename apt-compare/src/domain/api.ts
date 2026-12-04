@@ -38,7 +38,24 @@ export type ComplexSearchResponse =
   | { status: "need_region"; message: string }
   | { status: "not_found"; message: string };
 
+/** 공동주택 단지정보(K-apt)에서 가져온 세대수 등. 실패해도 상세 화면은 정상 */
+export type ComplexInfo =
+  | {
+      status: "ok";
+      source: "kapt";
+      kaptCode: string;
+      kaptName: string;
+      households: number;
+      dongCount?: number;
+      /** 사용승인일 YYYYMMDD */
+      useDate?: string;
+      matchScore: number;
+    }
+  | { status: "unavailable" | "not_matched" | "error"; message: string };
+
 export interface ComplexDetailResponse {
+  /** 세대수 자동 조회 결과 (예시 데이터 모드에서는 없음) */
+  info?: ComplexInfo;
   source: DataSource;
   complex: Complex;
   months: YearMonth[];

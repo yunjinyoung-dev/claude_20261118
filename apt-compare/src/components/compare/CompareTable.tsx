@@ -96,7 +96,7 @@ export function CompareTable({
     },
     {
       label: "세대수",
-      formula: "실거래 API에 없어 단지 상세 화면에서 직접 입력한 값입니다.",
+      formula: "국토교통부 공동주택 기본정보(K-apt)에서 자동으로 가져온 값. 직접 입력한 값이 있으면 그 값을 씁니다.",
       cell: (c) =>
         c.households ? (
           `${c.households.toLocaleString("ko-KR")}세대`

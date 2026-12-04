@@ -121,7 +121,7 @@ export function CompareInsights({ metrics }: { metrics: ColumnMetrics[] }) {
                 {scores.skipped.length > 0 && (
                   <li className="text-slate-400">
                     제외된 축: {scores.skipped.map((k) => axisInfo(k).label).join(", ")} — 값이 없는 단지가 있어요
-                    {scores.skipped.includes("size") && " (세대수는 단지 상세에서 입력)"}
+                    {scores.skipped.includes("size") && " (세대수를 못 가져온 단지는 상세 화면에서 입력)"}
                     {scores.skipped.includes("jeonse") && " (전세는 전월세 API 승인 후)"}
                   </li>
                 )}

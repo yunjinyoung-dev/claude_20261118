@@ -12,7 +12,7 @@ import {
   YOY_FORMULA,
   yearOverYear,
 } from "@/domain/aggregate";
-import type { ApiError, ComplexDetailResponse } from "@/domain/api";
+import type { ApiError, ComplexDetailResponse, ComplexInfo } from "@/domain/api";
 import { defaultAreaKey, groupAreas } from "@/domain/area";
 import { ymOf } from "@/domain/dates";
 import { formatManwon } from "@/domain/format";
@@ -169,7 +169,7 @@ export function ComplexDetail({ id }: { id: string }) {
           <span>
             준공 {complex.buildYear ?? "-"}년{age != null && <span className="text-slate-500"> (연식 {age}년)</span>}
           </span>
-          <HouseholdsInput value={meta.households} onChange={(households) => setMeta({ households })} />
+          <HouseholdsInput value={meta.households} info={data!.info} onChange={(households) => setMeta({ households })} />
         </div>
       </header>
 
@@ -279,23 +279,44 @@ function Kpi({ label, value, sub, formula }: { label: string; value: React.React
   );
 }
 
-function HouseholdsInput({ value, onChange }: { value?: number; onChange: (v: number | undefined) => void }) {
+function HouseholdsInput({ value, info, onChange }: { value?: number; info?: ComplexInfo; onChange: (v: number | undefined) => void }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
+  const auto = info?.status === "ok" ? info : undefined;
+  const shown = value ?? auto?.households;
   if (!editing) {
     return (
       <span>
-        세대수 {value ? `${value.toLocaleString("ko-KR")}세대` : <span className="text-slate-400">미입력</span>}
+        세대수 {shown ? `${shown.toLocaleString("ko-KR")}세대` : <span className="text-slate-400">미확인</span>}
+        {value != null ? (
+          <span className="text-xs text-slate-500"> (직접 입력)</span>
+        ) : auto ? (
+          <span className="text-xs text-slate-500">
+            {auto.dongCount ? ` · ${auto.dongCount}개동` : ""} (공동주택관리정보)
+          </span>
+        ) : null}
         <button
           onClick={() => {
-            setText(value ? String(value) : "");
+            setText(shown ? String(shown) : "");
             setEditing(true);
           }}
           className="ml-1 text-xs text-blue-600 underline"
         >
-          {value ? "수정" : "입력"}
+          {shown ? "수정" : "입력"}
         </button>
-        <FormulaTip formula="실거래가 API에는 세대수가 없어 직접 입력합니다. 이 브라우저에만 저장됩니다. (가성비 점수에 사용)" label="세대수 안내" />
+        {value != null && auto && (
+          <button onClick={() => onChange(undefined)} className="ml-1 text-xs text-slate-500 underline">
+            자동값 사용
+          </button>
+        )}
+        <FormulaTip
+          formula={
+            auto
+              ? `국토교통부 공동주택 기본정보(K-apt)의 세대수입니다. 실거래 단지명과 K-apt 단지명「${auto.kaptName}」을 같은 법정동에서 이름으로 맞췄습니다. 다르면 '수정'으로 고칠 수 있어요(이 브라우저에만 저장).`
+              : `${info && info.status !== "ok" ? info.message + " " : ""}직접 입력하면 이 브라우저에만 저장되고 가성비 점수에 쓰입니다.`
+          }
+          label="세대수 안내"
+        />
       </span>
     );
   }

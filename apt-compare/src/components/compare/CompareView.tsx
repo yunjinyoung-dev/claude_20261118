@@ -95,7 +95,7 @@ export function CompareView() {
     const s = states[i.id];
     const areas = s?.status === "ok" ? s.data.complex.areas : [];
     const area = areas.find((a) => a.key === i.areaKey) ?? nearestArea(areas, commonArea);
-    return { id: i.id, color: colorOf(i.color), state: s, area, listings: listings.filter((l) => l.complexId === i.id), households: meta[i.id]?.households };
+    return { id: i.id, color: colorOf(i.color), state: s, area, listings: listings.filter((l) => l.complexId === i.id), households: meta[i.id]?.households ?? (s?.status === "ok" ? s.data.complex.households : undefined) };
   });
 
   const months = useMemo(() => recentMonths(years * 12), [years]);

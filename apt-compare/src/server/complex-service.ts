@@ -9,6 +9,19 @@ import { normalizeJibun, normalizeName } from "@/providers/transactions/parse";
 import { TransactionApiError, type RentRow, type TradeRow } from "@/providers/transactions/types";
 import { indexInfo, listRegionFromIndex, searchComplexIndex } from "./complex-index";
 import { REGIONS, regionByCode } from "./regions";
+import { KaptComplexInfoProvider } from "@/providers/complex/kapt";
+import type { ComplexInfo } from "@/domain/api";
+import { serverEnv } from "./env";
+
+let kapt: KaptComplexInfoProvider | null = null;
+/** 세대수 조회: 오래 걸려도 상세 응답을 붙잡지 않도록 8초 제한 */
+async function lookupInfo(complex: Complex): Promise<ComplexInfo | undefined> {
+  const key = serverEnv.dataGoKrKey();
+  if (!key) return undefined;
+  kapt ??= new KaptComplexInfoProvider(key);
+  const timeout = new Promise<ComplexInfo>((r) => setTimeout(() => r({ status: "error", message: "단지정보 응답이 늦어 세대수를 표시하지 못했어요." }), 8000));
+  return Promise.race([kapt.lookup(complex), timeout]);
+}
 
 export class NotFoundError extends Error {}
 
@@ -159,9 +172,12 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
     buildYear: meta.buildYear,
     areas: groupAreas([...trades, ...rents]),
   };
+  const info = provider.name === "molit" ? await lookupInfo(complex) : undefined;
+  if (info?.status === "ok") complex.households = info.households;
   return {
     source: provider.name,
     complex,
+    info,
     months,
     trades: trades.map(stripTrade).sort((a, b) => b.date.localeCompare(a.date)),
     rents: rents.map(stripRent).sort((a, b) => b.date.localeCompare(a.date)),
