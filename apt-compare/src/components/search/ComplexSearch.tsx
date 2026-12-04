@@ -1,0 +1,129 @@
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+import type { ApiError, ComplexSearchResponse } from "@/domain/api";
+import { regionLabel } from "@/domain/regions";
+import type { Region } from "@/domain/types";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { EmptyState, ErrorState, Notice } from "@/components/ui/States";
+import { SampleBanner } from "@/components/ui/SampleBanner";
+
+type State =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "done"; data: ComplexSearchResponse };
+
+export function ComplexSearch() {
+  const [q, setQ] = useState("");
+  const [state, setState] = useState<State>({ kind: "idle" });
+  const [lastQuery, setLastQuery] = useState<{ q: string; lawdCd?: string }>({ q: "" });
+
+  async function run(query: string, lawdCd?: string) {
+    if (!query.trim() && !lawdCd) return;
+    setLastQuery({ q: query, lawdCd });
+    setState({ kind: "loading" });
+    try {
+      const params = new URLSearchParams({ q: query });
+      if (lawdCd) params.set("lawdCd", lawdCd);
+      const res = await fetch(`/api/complexes?${params}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error((json as ApiError).error);
+      setState({ kind: "done", data: json as ComplexSearchResponse });
+    } catch (e) {
+      setState({ kind: "error", message: (e as Error).message || "검색 중 오류가 발생했습니다." });
+    }
+  }
+
+  /** 모호한 지역을 고르면: 검색어에서 지역 단어를 빼지 않아도 서버가 lawdCd 우선으로 처리 */
+  const pickRegion = (r: Region) => run(q, r.lawdCd);
+
+  return (
+    <section className="space-y-3">
+      <form
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(q);
+        }}
+        className="flex gap-2"
+      >
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="지역 + 단지명 (예: 마포 래미안, 잠실 엘스)"
+          aria-label="단지 검색"
+          className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+        <button className="shrink-0 rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-700">검색</button>
+      </form>
+
+      {state.kind === "loading" && (
+        <div className="space-y-2" aria-label="불러오는 중">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-16" />
+          ))}
+          <p className="text-xs text-slate-500">해당 지역 최근 12개월 실거래를 불러오는 중… (처음 한 번은 몇 초 걸릴 수 있어요)</p>
+        </div>
+      )}
+      {state.kind === "error" && <ErrorState message={state.message} onRetry={() => run(lastQuery.q, lastQuery.lawdCd)} />}
+      {state.kind === "done" && <Results data={state.data} onPickRegion={pickRegion} />}
+    </section>
+  );
+}
+
+function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRegion: (r: Region) => void }) {
+  if (data.status === "need_region") return <Notice>{data.message}</Notice>;
+  if (data.status === "ambiguous") {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-slate-600">어느 지역인가요?</p>
+        <div className="flex flex-wrap gap-2">
+          {data.regions.map((r) => (
+            <button
+              key={r.lawdCd}
+              onClick={() => onPickRegion(r)}
+              className="rounded-full bg-white px-3 py-1.5 text-sm ring-1 ring-slate-300 hover:bg-slate-100"
+            >
+              {regionLabel(r)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {data.source === "sample" && <SampleBanner />}
+      {data.warnings.map((w) => (
+        <Notice key={w}>{w}</Notice>
+      ))}
+      <p className="text-xs text-slate-500">
+        {regionLabel(data.region)}
+        {data.dong ? ` ${data.dong}` : ""} · 최근 12개월 매매가 있었던 단지 {data.complexes.length}곳 (거래 많은 순)
+      </p>
+      {data.complexes.length === 0 ? (
+        <EmptyState title="조건에 맞는 단지가 없어요">
+          최근 12개월 동안 거래가 없는 단지는 검색되지 않습니다. 단지명을 줄여서 검색해 보세요.
+        </EmptyState>
+      ) : (
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+          {data.complexes.map((c) => (
+            <li key={c.id}>
+              <Link href={`/complex/${encodeURIComponent(c.id)}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{c.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {c.umdNm}
+                    {c.buildYear ? ` · ${c.buildYear}년 준공` : ""}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs text-slate-500">거래 {c.tradeCount}건</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

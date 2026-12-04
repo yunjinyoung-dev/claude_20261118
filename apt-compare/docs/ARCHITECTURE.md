@@ -2,7 +2,7 @@
 
 ## 1. 폴더 구조
 
-`✅` = 1단계에 들어 있음, 나머지는 해당 단계에서 추가.
+`✅` = 구현됨, 나머지는 해당 단계에서 추가.
 
 ```
 apt-compare/
@@ -12,26 +12,28 @@ apt-compare/
    ├─ app/                       ── 화면 + Route Handler (Next.js App Router)
    │  ├─ layout.tsx, globals.css ✅
    │  ├─ page.tsx                ✅(임시) → 3단계 메인 대시보드
-   │  ├─ complex/[id]/page.tsx      2단계 단지 상세
+   │  ├─ complex/[id]/page.tsx  ✅ 단지 상세 (?years=1|3|5&area=85)
    │  ├─ compare/page.tsx           4단계 비교  (?ids=11440-123,11650-45&area=85)
    │  └─ api/                    ── 외부 API는 전부 여기서만 호출 (키 노출 없음)
-   │     ├─ regions/route.ts        2단계 지역(시군구) 검색
-   │     ├─ complexes/route.ts      2단계 단지 검색 ?q=래미안&lawdCd=11440
-   │     ├─ complexes/[id]/route.ts 2단계 단지 정보 + 월별 시세 + 거래 목록
+   │     ├─ complexes/route.ts   ✅ 단지 검색 ?q=마포 래미안[&lawdCd=11440]
+   │     ├─ complexes/[id]/route.ts ✅ 단지 정보 + 매매·전월세 거래 (?years=1~5)
    │     └─ news/route.ts           3단계 뉴스 다이제스트
    ├─ domain/                    ── 순수 로직 (React·fetch 없음 → 단위 테스트 쉬움)
    │  ├─ types.ts                ✅ 핵심 모델
    │  ├─ format.ts               ✅ 억/만원, %, "n분 전"
-   │  ├─ area.ts                    2단계 전용면적 → 평형 그룹
-   │  ├─ aggregate.ts               2단계 월별 중위가·거래량 집계
+   │  ├─ area.ts                 ✅ 전용면적 → 평형 그룹
+   │  ├─ aggregate.ts            ✅ 월별 중위가·최근가·1년 전 대비
+   │  ├─ regions.ts              ✅ 검색어 → 시군구·법정동·단지명 분해
+   │  ├─ dates.ts, api.ts        ✅ 날짜 유틸, API 응답 타입
    │  └─ metrics/                   5단계 인사이트 계산 (지표별 1파일 + 계산식 문자열 export)
    ├─ providers/                 ── 외부 데이터 소스 (인터페이스 + 구현)
    │  ├─ transactions/types.ts   ✅ TransactionProvider
-   │  │  └─ molit.ts                2단계 국토부 실거래 (매매·전월세)
+   │  │  ├─ molit.ts, parse.ts   ✅ 국토부 실거래 (매매·전월세, XML/JSON)
+   │  │  └─ sample.ts            ✅ 키 없을 때 예시 데이터
    │  ├─ complex/types.ts        ✅ ComplexProvider, ComplexInfoEnricher
-   │  │  └─ derived.ts              2단계 거래 데이터에서 단지 목록 생성
+   │  │  (단지 목록은 server/complex-service.ts에서 거래 데이터로 생성)
    │  ├─ listings/types.ts       ✅ ListingProvider + 네이버부동산 검색 링크
-   │  │  └─ manual.ts               2단계 ManualListingProvider (localStorage)
+   │  │  └─ manual.ts            ✅ ManualListingProvider (localStorage)
    │  └─ news/
    │     ├─ types.ts             ✅ NewsProvider
    │     ├─ keywords.ts          ✅ 검색어·탭·카테고리 규칙
@@ -41,9 +43,11 @@ apt-compare/
    │     └─ aggregate.ts            3단계 병렬 호출·중복 제거·정렬·키워드 집계
    ├─ server/
    │  ├─ env.ts                  ✅ 서버 전용 키 접근 (server-only)
-   │  └─ cache.ts                   2단계 월 단위 캐시 정책
+   │  ├─ cache.ts                ✅ 월 단위 캐시 정책 + 동시 호출 제한
+   │  ├─ regions.ts              ✅ 시군구 표 (src/data/regions.json)
+   │  └─ complex-service.ts      ✅ 검색·상세 조립, 오류 → HTTP 응답
    ├─ store/                     ── 클라이언트 상태 (localStorage)
-   │     2단계 recent.ts (최근 본 단지) / 4단계 compare.ts (비교 바구니, URL 동기화)
+   │     ✅ local.ts, recent.ts(최근 본 단지), complex-meta.ts(세대수 직접 입력) / 4단계 compare.ts
    └─ components/
       ├─ ui/                        Skeleton, Toast, FormulaTip(계산식 툴팁), Empty/ErrorState, Delta(▲▼)
       ├─ search/  complex/  news/  compare/  insights/
@@ -96,13 +100,21 @@ apt-compare/
    (공공데이터 개발계정 일일 트래픽 1만 건 기준)
 6. **층별 시세**: 저층(1~5층) / 중층 / 고층(단지 내 최고층 상위 1/3)으로 나눕니다. 단지 최고층은 거래 데이터에서 관측된 최고층으로 추정합니다.
 
-## 5. 실행 / 테스트 (1단계)
+## 5. 지역표 갱신
+
+`src/data/regions.json`은 행정표준코드관리시스템의 「법정동코드 전체자료」(txt)로 만듭니다.
+행정구역이 바뀌면 새 파일을 받아 `node scripts/build-regions.mjs <파일>`로 다시 생성하세요.
+(하위 구가 있는 시는 구 단위로만 들어갑니다. 최근 구가 새로 생긴 화성시·부천시 등은 개편 전 거래가 옛 코드로 조회될 수 있습니다.)
+
+## 6. 실행 / 테스트
 
 ```bash
 cd apt-compare
 npm install
-cp .env.example .env.local   # 키는 2단계부터 필요 (없어도 1단계는 실행됨)
-npm run dev                  # http://localhost:3000 — 키 설정 상태가 보이면 정상
-npm test                     # 금액 포맷 단위 테스트
-npm run typecheck            # 타입 검사
+cp .env.example .env.local   # DATA_GO_KR_SERVICE_KEY에 공공데이터 Decoding 키 (없으면 예시 데이터로 동작)
+npm run dev                  # http://localhost:3000
+npm test                     # 단위 테스트 (금액 포맷·응답 파싱·지역 검색·집계)
+npm run typecheck
 ```
+
+키가 있어도 예시 데이터로 보고 싶으면 `.env.local`에 `USE_SAMPLE_DATA=1`.

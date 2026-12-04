@@ -1,0 +1,87 @@
+import "server-only";
+import { cached, createLimiter, ttlSecondsFor } from "@/server/cache";
+import type { YearMonth } from "@/domain/types";
+import { parseResponse, toRentRow, toTradeRow, type RawItem } from "./parse";
+import { TransactionApiError, type RentRow, type TradeRow, type TransactionProvider } from "./types";
+
+const BASE = "https://apis.data.go.kr/1613000";
+const ENDPOINTS = {
+  trade: `${BASE}/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev`, // 아파트 매매 실거래가 상세 자료
+  rent: `${BASE}/RTMSDataSvcAptRent/getRTMSDataSvcAptRent`, // 아파트 전월세 실거래가 자료
+} as const;
+const PAGE_SIZE = 1000;
+const limit = createLimiter(6);
+
+/** 공공데이터 오류 코드 → 사용자 메시지 */
+function toApiError(code: string, msg: string): TransactionApiError {
+  if (["20", "30", "31", "32"].includes(code) || /SERVICE_KEY|NOT_REGISTERED|ACCESS DENIED/i.test(msg)) {
+    return new TransactionApiError(
+      `공공데이터 인증키 오류(${code}: ${msg}). 활용신청 승인 여부와 .env.local의 Decoding 키를 확인하세요. 신청 직후에는 반영까지 1~2시간 걸릴 수 있습니다.`,
+      "auth",
+    );
+  }
+  if (code === "22" || /LIMITED_NUMBER/i.test(msg)) {
+    return new TransactionApiError("공공데이터 일일 호출 한도를 넘었습니다. 내일 다시 시도하세요.", "quota");
+  }
+  return new TransactionApiError(`공공데이터 API 오류(${code}: ${msg})`, "upstream");
+}
+
+export class MolitTransactionProvider implements TransactionProvider {
+  readonly name = "molit" as const;
+  private readonly key: string;
+
+  constructor(serviceKey: string) {
+    // Encoding 키(%2B 등 포함)를 넣어도 동작하도록 한 번 디코딩 → URLSearchParams가 다시 인코딩
+    this.key = serviceKey.includes("%") ? decodeURIComponent(serviceKey) : serviceKey;
+  }
+
+  private async fetchAll(kind: keyof typeof ENDPOINTS, lawdCd: string, ym: YearMonth): Promise<RawItem[]> {
+    const ttl = ttlSecondsFor(ym);
+    const page = async (pageNo: number) => {
+      const url = new URL(ENDPOINTS[kind]);
+      url.search = new URLSearchParams({
+        serviceKey: this.key,
+        LAWD_CD: lawdCd,
+        DEAL_YMD: ym,
+        pageNo: String(pageNo),
+        numOfRows: String(PAGE_SIZE),
+      }).toString();
+      let res: Response;
+      try {
+        res = await limit(() =>
+          fetch(url, { next: { revalidate: ttl }, signal: AbortSignal.timeout(15000) }),
+        );
+      } catch (e) {
+        throw new TransactionApiError(`공공데이터 서버에 연결하지 못했습니다 (${(e as Error).message})`, "network");
+      }
+      const text = await res.text();
+      if (!res.ok && !text.includes("<")) {
+        throw new TransactionApiError(`공공데이터 서버 응답 오류 HTTP ${res.status}`, "upstream");
+      }
+      const parsed = parseResponse(text);
+      if (parsed.error) throw toApiError(...parsed.error);
+      return parsed;
+    };
+
+    const first = await page(1);
+    const pages = Math.ceil(first.totalCount / PAGE_SIZE);
+    const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => page(i + 2)));
+    return [first, ...rest].flatMap((p) => p.items);
+  }
+
+  getTrades(lawdCd: string, ym: YearMonth): Promise<TradeRow[]> {
+    return cached(`molit:trade:${lawdCd}:${ym}`, ttlSecondsFor(ym), async () =>
+      (await this.fetchAll("trade", lawdCd, ym))
+        .map((it) => toTradeRow(it, lawdCd))
+        .filter((r): r is TradeRow => r !== null),
+    );
+  }
+
+  getRents(lawdCd: string, ym: YearMonth): Promise<RentRow[]> {
+    return cached(`molit:rent:${lawdCd}:${ym}`, ttlSecondsFor(ym), async () =>
+      (await this.fetchAll("rent", lawdCd, ym))
+        .map((it) => toRentRow(it, lawdCd))
+        .filter((r): r is RentRow => r !== null),
+    );
+  }
+}

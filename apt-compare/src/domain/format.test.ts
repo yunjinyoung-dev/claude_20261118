@@ -18,3 +18,18 @@ describe("timeAgo", () => {
     expect(timeAgo("2026-12-04T09:00:00+09:00", now)).toBe("3시간 전");
   });
 });
+
+import { parseKoreanPrice } from "./format";
+
+describe("parseKoreanPrice", () => {
+  it("여러 입력 형식", () => {
+    expect(parseKoreanPrice("12억 3,000")).toBe(123000);
+    expect(parseKoreanPrice("12억3000만")).toBe(123000);
+    expect(parseKoreanPrice("12.3억")).toBe(123000);
+    expect(parseKoreanPrice("9억")).toBe(90000);
+    expect(parseKoreanPrice("85000")).toBe(85000);
+    expect(parseKoreanPrice("8500만원")).toBe(8500);
+    expect(parseKoreanPrice("abc")).toBeNull();
+    expect(parseKoreanPrice("")).toBeNull();
+  });
+});

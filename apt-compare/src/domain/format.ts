@@ -30,3 +30,27 @@ export function timeAgo(iso: string, now: Date = new Date()): string {
   if (h < 24) return `${h}시간 전`;
   return `${Math.floor(h / 24)}일 전`;
 }
+
+/**
+ * 사용자가 입력한 가격 → 만원.
+ * "12억 3,000" / "12억3000만" / "12.3억" / "123000"(만원) / "8500만"
+ */
+export function parseKoreanPrice(input: string): Manwon | null {
+  const s = input.replace(/[,\s원]/g, "");
+  if (!s) return null;
+  const m = s.match(/^(?:(\d+(?:\.\d+)?)억)?(?:(\d+(?:\.\d+)?)(?:만)?)?$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  const eok = m[1] ? Number(m[1]) * 10000 : 0;
+  const man = m[2] ? Number(m[2]) : 0;
+  const v = Math.round(eok + man);
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** 축 눈금용 짧은 표기: 123500 → "12.4억", 8500 → "8,500만" */
+export function formatManwonShort(v: Manwon): string {
+  if (Math.abs(v) >= 10000) {
+    const e = v / 10000;
+    return `${Number.isInteger(e) ? e : e.toFixed(1)}억`;
+  }
+  return `${v.toLocaleString("ko-KR")}만`;
+}

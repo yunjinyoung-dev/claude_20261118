@@ -1,0 +1,143 @@
+import "server-only";
+import { groupAreas } from "@/domain/area";
+import type { ComplexDetailResponse, ComplexSearchResponse, ComplexSummary } from "@/domain/api";
+import { recentMonths, ymLabel } from "@/domain/dates";
+import { resolveQuery } from "@/domain/regions";
+import type { Complex, Region, RentDeal, TradeDeal, YearMonth } from "@/domain/types";
+import { getTransactionProvider } from "@/providers/transactions";
+import { normalizeJibun, normalizeName } from "@/providers/transactions/parse";
+import { TransactionApiError, type RentRow, type TradeRow } from "@/providers/transactions/types";
+import { REGIONS, regionByCode } from "./regions";
+
+export class NotFoundError extends Error {}
+
+const toRegion = (r: Region): Region => ({ lawdCd: r.lawdCd, sido: r.sido, sigungu: r.sigungu });
+
+/**
+ * 여러 달을 병렬 조회. 일부 달이 실패하면 warnings에 남기고 나머지로 진행,
+ * 전부 실패하면 첫 번째 오류를 던진다.
+ */
+async function fetchMonths<T>(months: YearMonth[], load: (ym: YearMonth) => Promise<T[]>, label: string) {
+  const results = await Promise.allSettled(months.map(load));
+  const rows: T[] = [];
+  const failed: string[] = [];
+  let firstError: unknown;
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") rows.push(...r.value);
+    else {
+      failed.push(ymLabel(months[i]));
+      firstError ??= r.reason;
+    }
+  });
+  if (failed.length === months.length && months.length > 0) throw firstError;
+  const warnings = failed.length ? [`${label} ${failed.length}개월 조회 실패 (${failed.slice(0, 4).join(", ")}${failed.length > 4 ? " …" : ""})`] : [];
+  return { rows, warnings };
+}
+
+/* ───────────── 검색 ───────────── */
+
+export async function searchComplexes(query: string, lawdCd?: string): Promise<ComplexSearchResponse> {
+  const resolved = resolveQuery(query, REGIONS);
+  let regions = resolved.regions;
+  if (lawdCd) {
+    const r = regionByCode(lawdCd);
+    regions = r ? [r] : [];
+  }
+  if (regions.length === 0) {
+    return { status: "need_region", message: "지역명(구·시·군 또는 동)을 함께 입력해 주세요. 예: 마포 래미안, 잠실 엘스" };
+  }
+  if (regions.length > 1) {
+    return { status: "ambiguous", regions: regions.slice(0, 30).map(toRegion) };
+  }
+  const region = regions[0];
+  const provider = getTransactionProvider();
+  const months = recentMonths(12);
+  const { rows, warnings } = await fetchMonths(months, (ym) => provider.getTrades(region.lawdCd, ym), "매매");
+
+  const map = new Map<string, ComplexSummary>();
+  for (const t of rows) {
+    const s =
+      map.get(t.complexId) ??
+      ({ id: t.complexId, name: t.aptNm, umdNm: t.umdNm, region: toRegion(region), buildYear: t.buildYear, tradeCount: 0 } as ComplexSummary);
+    if (!t.canceled) {
+      s.tradeCount++;
+      if (!s.lastDealDate || t.date > s.lastDealDate) s.lastDealDate = t.date;
+    }
+    map.set(t.complexId, s);
+  }
+  const tokens = resolved.nameTokens.map(normalizeName);
+  // 지역을 직접 고른 경우에도, 그 지역에 있는 동이면 동 필터 유지
+  const dong = resolved.dong && region.dongs.includes(resolved.dong) ? resolved.dong : undefined;
+  const complexes = [...map.values()]
+    .filter((c) => !dong || c.umdNm === dong)
+    .filter((c) => tokens.every((tok) => normalizeName(c.name).includes(tok)))
+    .sort((a, b) => b.tradeCount - a.tradeCount)
+    .slice(0, 60);
+  return { status: "ok", source: provider.name, region: toRegion(region), dong, complexes, warnings };
+}
+
+/* ───────────── 상세 ───────────── */
+
+const stripTrade = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: TradeRow): TradeDeal => d;
+const stripRent = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: RentRow): RentDeal => d;
+
+export const MAX_MONTHS = 60;
+
+export async function getComplexDetail(id: string, monthCount: number): Promise<ComplexDetailResponse> {
+  const m = id.match(/^(\d{5})-/);
+  const region = m ? regionByCode(m[1]) : undefined;
+  if (!region) throw new NotFoundError("단지 ID 형식이 올바르지 않거나 지역 코드를 찾을 수 없습니다.");
+
+  const provider = getTransactionProvider();
+  const months = recentMonths(Math.min(Math.max(monthCount, 12), MAX_MONTHS));
+  const [tr, rt] = await Promise.all([
+    fetchMonths(months, (ym) => provider.getTrades(region.lawdCd, ym), "매매"),
+    fetchMonths(months, (ym) => provider.getRents(region.lawdCd, ym), "전월세"),
+  ]);
+
+  const trades = tr.rows.filter((t) => t.complexId === id);
+  if (trades.length === 0) {
+    throw new NotFoundError(`최근 ${Math.round(months.length / 12)}년간 매매 거래가 없거나 존재하지 않는 단지입니다.`);
+  }
+  // 대표 메타데이터는 가장 최근 거래에서
+  const meta = [...trades].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const jibun = normalizeJibun(meta.jibun);
+  const name = normalizeName(meta.aptNm);
+  // 전월세 응답에는 aptSeq가 없을 수 있어 (법정동+지번) 또는 (법정동+단지명)으로도 매칭
+  const rents = rt.rows.filter(
+    (r) =>
+      r.complexId === id ||
+      (r.umdNm === meta.umdNm && ((jibun && normalizeJibun(r.jibun) === jibun) || normalizeName(r.aptNm) === name)),
+  );
+
+  const complex: Complex = {
+    id,
+    name: meta.aptNm,
+    region: toRegion(region),
+    umdNm: meta.umdNm,
+    jibun: meta.jibun,
+    roadAddress: meta.roadNm,
+    buildYear: meta.buildYear,
+    areas: groupAreas([...trades, ...rents]),
+  };
+  return {
+    source: provider.name,
+    complex,
+    months,
+    trades: trades.map(stripTrade).sort((a, b) => b.date.localeCompare(a.date)),
+    rents: rents.map(stripRent).sort((a, b) => b.date.localeCompare(a.date)),
+    warnings: [...tr.warnings, ...rt.warnings],
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+/** Route Handler 공통 오류 → HTTP 응답 */
+export function errorResponse(e: unknown) {
+  if (e instanceof NotFoundError) return Response.json({ error: e.message, code: "not_found" }, { status: 404 });
+  if (e instanceof TransactionApiError) {
+    const status = e.code === "quota" ? 429 : 502;
+    return Response.json({ error: e.message, code: e.code }, { status });
+  }
+  console.error(e);
+  return Response.json({ error: "서버에서 알 수 없는 오류가 발생했습니다.", code: "internal" }, { status: 500 });
+}
