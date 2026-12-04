@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+:root {
+  --up: #e11d48;   /* 상승 = 빨강 (국내 관례) */
+  --down: #2563eb; /* 하락 = 파랑 */
+}
+
+body {
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

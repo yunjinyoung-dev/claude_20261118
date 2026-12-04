@@ -1,0 +1,20 @@
+import type { NewsArticle } from "@/domain/types";
+
+/**
+ * 뉴스 제공자. 제목/요약/언론사/발행시간/원문 링크만 다루며 본문은 가져오지 않는다.
+ * 현재 구현: NaverNewsProvider (네이버 검색 API, 3단계)
+ * 확장: RssNewsProvider (언론사 부동산·경제 섹션 RSS)
+ *
+ * 여러 제공자·키워드는 NewsAggregator가 Promise.allSettled로 병렬 호출 →
+ * 중복 제거 → 최신순 정렬 → 카테고리 분류한다. 일부 실패는 warnings로만 남긴다.
+ */
+export interface NewsProvider {
+  readonly name: string;
+  fetch(query: NewsQuery): Promise<NewsArticle[]>;
+}
+
+export interface NewsQuery {
+  keyword: string;
+  /** 최대 건수 (네이버 API는 100이 상한) */
+  limit: number;
+}
