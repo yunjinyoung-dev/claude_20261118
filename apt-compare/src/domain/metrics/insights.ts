@@ -418,7 +418,7 @@ export function compareSentences(items: SentenceInput[]): string[] {
   }
   const rec = extremes(items, "recovery");
   if (rec && rec.max.recovery! - rec.min.recovery! >= 0.03)
-    out.push(`전고점 회복률은 ${topic(rec.max.name)} ${pct(rec.max.recovery!)}, ${topic(rec.min.name)} ${pct(rec.min.recovery!)}로 ${rec.min.name} 쪽이 아직 회복 여지가 커요.`);
+    out.push(`전고점 회복률은 ${rec.max.name} ${pct(rec.max.recovery!)}, ${rec.min.name} ${pct(rec.min.recovery!)}로 ${rec.min.name} 쪽이 아직 회복 여지가 커요.`);
   const js = extremes(items, "jeonseRatio");
   if (js && js.max.jeonseRatio! - js.min.jeonseRatio! >= 0.03)
     out.push(`전세가율은 ${topic(js.max.name)} ${pct(js.max.jeonseRatio!)}로 ${js.min.name}(${pct(js.min.jeonseRatio!)})보다 ${Math.round((js.max.jeonseRatio! - js.min.jeonseRatio!) * 100)}%p 높아요.`);
