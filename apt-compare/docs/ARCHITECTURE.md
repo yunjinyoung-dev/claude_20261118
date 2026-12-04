@@ -121,6 +121,12 @@ npm run typecheck
 
 ## 7. 배포 (Vercel)
 
+현재 배포 주소: https://apt-compare-ten.vercel.app (Vercel CLI + 배포 토큰으로 배포)
+
+CLI로 다시 배포: `cd apt-compare && vercel deploy --prod` (Vercel 프로젝트 `apt-compare`, 키는 프로젝트 환경변수에 저장됨)
+
+GitHub 연동으로 바꾸고 싶다면 아래 순서:
+
 1. vercel.com 에 GitHub 계정으로 가입 → **Add New… → Project** → `claude_20261118` 저장소 **Import**
 2. **Root Directory**를 `apt-compare`로 지정 (Framework는 Next.js 자동 인식)
 3. **Environment Variables**에 `DATA_GO_KR_SERVICE_KEY` (3단계부터 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`) 추가 → Deploy
