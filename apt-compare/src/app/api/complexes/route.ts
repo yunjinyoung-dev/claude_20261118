@@ -1,6 +1,9 @@
 import { errorResponse, searchComplexes } from "@/server/complex-service";
 import type { NextRequest } from "next/server";
 
+/** 처음 조회하는 지역은 공공데이터를 수십 번 호출하므로 넉넉히 (Vercel 함수 최대 실행 시간) */
+export const maxDuration = 60;
+
 /** GET /api/complexes?q=마포 래미안[&lawdCd=11440] */
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams.get("q")?.trim() ?? "";

@@ -118,3 +118,13 @@ npm run typecheck
 ```
 
 키가 있어도 예시 데이터로 보고 싶으면 `.env.local`에 `USE_SAMPLE_DATA=1`.
+
+## 7. 배포 (Vercel)
+
+1. vercel.com 에 GitHub 계정으로 가입 → **Add New… → Project** → `claude_20261118` 저장소 **Import**
+2. **Root Directory**를 `apt-compare`로 지정 (Framework는 Next.js 자동 인식)
+3. **Environment Variables**에 `DATA_GO_KR_SERVICE_KEY` (3단계부터 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`) 추가 → Deploy
+4. 앱이 개발 브랜치에 있으므로 **Settings → Environments → Production → Branch Tracking**을 개발 브랜치로 바꾸고 다시 배포
+5. 이후 그 브랜치에 push하면 자동으로 다시 배포됩니다.
+
+`vercel.json`에서 서버 함수 지역을 서울(`icn1`)로 고정했습니다 (국내 공공 API 응답 속도·접속 차단 대비).
