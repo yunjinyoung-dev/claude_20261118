@@ -130,7 +130,7 @@ GitHub 연동으로 바꾸고 싶다면 아래 순서:
 
 1. vercel.com 에 GitHub 계정으로 가입 → **Add New… → Project** → `claude_20261118` 저장소 **Import**
 2. **Root Directory**를 `apt-compare`로 지정 (Framework는 Next.js 자동 인식)
-3. **Environment Variables**에 `DATA_GO_KR_SERVICE_KEY` (3단계부터 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`) 추가 → Deploy
+3. **Environment Variables**에 `DATA_GO_KR_SERVICE_KEY` (뉴스: `NAVER_APIHUB_KEY_ID`, `NAVER_APIHUB_KEY` — 네이버클라우드 NAVER API HUB 키. 예전 개발자센터 키라면 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`) 추가 → Deploy
 4. 앱이 개발 브랜치에 있으므로 **Settings → Environments → Production → Branch Tracking**을 개발 브랜치로 바꾸고 다시 배포
 5. 이후 그 브랜치에 push하면 자동으로 다시 배포됩니다.
 

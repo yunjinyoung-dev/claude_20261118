@@ -15,14 +15,29 @@ interface NaverItem {
 
 /**
  * 네이버 검색 API(뉴스). 제목·요약·원문 링크·발행시각만 쓰고 본문은 가져오지 않는다.
- * https://developers.naver.com/docs/serviceapi/search/news/news.md
+ * 두 가지 발급 경로를 모두 지원한다 (파라미터·응답 형식은 같음):
+ *  - hub:    네이버클라우드 NAVER API HUB (2026-07-31 이후 신규 발급은 여기서만)
+ *  - legacy: 네이버 개발자센터 (기존 발급 키, 2027-06-30 종료 예정)
  */
+const ENDPOINTS = {
+  hub: "https://naverapihub.apigw.ntruss.com/search/v1/news",
+  legacy: "https://openapi.naver.com/v1/search/news.json",
+} as const;
+
+export type NaverAuth = { kind: "hub" | "legacy"; id: string; secret: string };
+
 export class NaverNewsProvider implements NewsProvider {
   readonly name = "naver";
-  constructor(private readonly clientId: string, private readonly clientSecret: string) {}
+  constructor(private readonly auth: NaverAuth) {}
+
+  private headers(): Record<string, string> {
+    return this.auth.kind === "hub"
+      ? { "X-NCP-APIGW-API-KEY-ID": this.auth.id, "X-NCP-APIGW-API-KEY": this.auth.secret }
+      : { "X-Naver-Client-Id": this.auth.id, "X-Naver-Client-Secret": this.auth.secret };
+  }
 
   private async page(keyword: string, start: number): Promise<NaverItem[]> {
-    const url = `https://openapi.naver.com/v1/search/news.json?${new URLSearchParams({
+    const url = `${ENDPOINTS[this.auth.kind]}?${new URLSearchParams({
       query: keyword,
       display: "100",
       start: String(start),
@@ -31,7 +46,7 @@ export class NaverNewsProvider implements NewsProvider {
     let res: Response;
     try {
       res = await fetch(url, {
-        headers: { "X-Naver-Client-Id": this.clientId, "X-Naver-Client-Secret": this.clientSecret },
+        headers: this.headers(),
         next: { revalidate: NEWS_REVALIDATE_SECONDS },
         signal: AbortSignal.timeout(10000),
       });
@@ -39,7 +54,8 @@ export class NaverNewsProvider implements NewsProvider {
       throw new NewsApiError(`네이버 검색 API에 연결하지 못했습니다 (${(e as Error).message})`, "network");
     }
     if (res.status === 401 || res.status === 403) {
-      throw new NewsApiError("네이버 검색 API 인증에 실패했습니다. Client ID/Secret과 '검색' API 사용 설정을 확인하세요.", "auth");
+      const where = this.auth.kind === "hub" ? "NAVER API HUB 앱의 Client ID/Secret과 검색 API 이용 신청" : "개발자센터 Client ID/Secret과 '검색' API 사용 설정";
+      throw new NewsApiError(`네이버 검색 API 인증에 실패했습니다 (HTTP ${res.status}). ${where}을 확인하세요.`, "auth");
     }
     if (res.status === 429) throw new NewsApiError("네이버 검색 API 일일 호출 한도를 넘었습니다.", "quota");
     if (!res.ok) throw new NewsApiError(`네이버 검색 API 오류 HTTP ${res.status}`, "upstream");

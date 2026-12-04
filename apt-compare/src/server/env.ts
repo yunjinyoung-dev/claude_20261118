@@ -10,11 +10,16 @@ export const serverEnv = {
   dataGoKrKey: () => read("DATA_GO_KR_SERVICE_KEY"),
   naverClientId: () => read("NAVER_CLIENT_ID"),
   naverClientSecret: () => read("NAVER_CLIENT_SECRET"),
+  // 2026-07 이후 신규 발급: 네이버클라우드 NAVER API HUB
+  naverHubKeyId: () => read("NAVER_APIHUB_KEY_ID"),
+  naverHubKey: () => read("NAVER_APIHUB_KEY"),
 };
 
 export function configStatus() {
   return {
     molit: Boolean(serverEnv.dataGoKrKey()) && process.env.USE_SAMPLE_DATA !== "1",
-    naverNews: Boolean(serverEnv.naverClientId() && serverEnv.naverClientSecret()),
+    naverNews:
+      Boolean(serverEnv.naverHubKeyId() && serverEnv.naverHubKey()) ||
+      Boolean(serverEnv.naverClientId() && serverEnv.naverClientSecret()),
   };
 }

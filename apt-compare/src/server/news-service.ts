@@ -12,9 +12,13 @@ import { serverEnv } from "./env";
 
 function providers(): NewsProvider[] {
   const list: NewsProvider[] = [];
+  const hubId = serverEnv.naverHubKeyId();
+  const hubKey = serverEnv.naverHubKey();
   const id = serverEnv.naverClientId();
   const secret = serverEnv.naverClientSecret();
-  if (id && secret) list.push(new NaverNewsProvider(id, secret));
+  // HUB 키를 우선 사용, 없으면 기존 개발자센터 키
+  if (hubId && hubKey) list.push(new NaverNewsProvider({ kind: "hub", id: hubId, secret: hubKey }));
+  else if (id && secret) list.push(new NaverNewsProvider({ kind: "legacy", id, secret }));
   // 확장: NEWS_RSS_FEEDS="언론사|URL,언론사|URL"
   for (const entry of (process.env.NEWS_RSS_FEEDS ?? "").split(",").filter(Boolean)) {
     const [press, url] = entry.split("|");
@@ -66,7 +70,7 @@ export async function getNewsDigest(opts: DigestOptions): Promise<NewsDigest> {
     return {
       ...EMPTY,
       status: "not_configured",
-      message: "뉴스 API 키가 설정되지 않았습니다. NAVER_CLIENT_ID / NAVER_CLIENT_SECRET을 설정하세요.",
+      message: "뉴스 API 키가 설정되지 않았습니다. NAVER_APIHUB_KEY_ID / NAVER_APIHUB_KEY(또는 기존 NAVER_CLIENT_ID / NAVER_CLIENT_SECRET)를 설정하세요.",
       fetchedAt: new Date().toISOString(),
     };
   }
