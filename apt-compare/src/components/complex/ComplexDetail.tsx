@@ -24,6 +24,7 @@ import { FormulaTip } from "@/components/ui/FormulaTip";
 import { SampleBanner } from "@/components/ui/SampleBanner";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState, Notice } from "@/components/ui/States";
+import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 import { DealTable } from "./DealTable";
 import { ListingPanel } from "./ListingPanel";
 import { PriceChart } from "./PriceChart";
@@ -140,7 +141,10 @@ export function ComplexDetail({ id }: { id: string }) {
 
       {/* 헤더 */}
       <header className="space-y-1">
-        <h1 className="text-2xl font-bold">{complex.name}</h1>
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="text-2xl font-bold">{complex.name}</h1>
+          <AddToCompareButton item={{ id: complex.id, name: complex.name, regionLabel: regionLabel(complex.region), umdNm: complex.umdNm, areaKey }} />
+        </div>
         <p className="text-sm text-slate-600">
           {regionLabel(complex.region)} {complex.umdNm} {complex.jibun}
           {complex.roadAddress ? ` (${complex.roadAddress})` : ""}

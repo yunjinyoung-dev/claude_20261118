@@ -13,3 +13,7 @@ export function useComplexMeta(id: string): [ComplexMeta, (patch: ComplexMeta) =
   const [all, update] = useLocal(KEY, EMPTY);
   return [all[id] ?? {}, (patch) => update((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))];
 }
+
+export function useAllComplexMeta(): Record<string, ComplexMeta> {
+  return useLocal(KEY, EMPTY)[0];
+}

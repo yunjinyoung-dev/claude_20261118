@@ -13,7 +13,7 @@ apt-compare/
    │  ├─ layout.tsx, globals.css ✅
    │  ├─ page.tsx                ✅ 메인 대시보드 (검색 → 뉴스 → 최근 본 단지)
    │  ├─ complex/[id]/page.tsx  ✅ 단지 상세 (?years=1|3|5&area=85)
-   │  ├─ compare/page.tsx           4단계 비교  (?ids=11440-123,11650-45&area=85)
+   │  ├─ compare/page.tsx        ✅ 비교 (?c=단지ID~평형~색,...&area=85&years=3&metric=pyeong)
    │  └─ api/                    ── 외부 API는 전부 여기서만 호출 (키 노출 없음)
    │     ├─ complexes/route.ts   ✅ 단지 검색 ?q=마포 래미안[&lawdCd=11440]
    │     ├─ complexes/[id]/route.ts ✅ 단지 정보 + 매매·전월세 거래 (?years=1~5)
@@ -25,7 +25,8 @@ apt-compare/
    │  ├─ aggregate.ts            ✅ 월별 중위가·최근가·1년 전 대비
    │  ├─ regions.ts              ✅ 검색어 → 시군구·법정동·단지명 분해
    │  ├─ dates.ts, api.ts        ✅ 날짜 유틸, API 응답 타입
-   │  └─ metrics/                   5단계 인사이트 계산 (지표별 1파일 + 계산식 문자열 export)
+   │  ├─ compare.ts, palette.ts  ✅ 비교 URL 형식, 가까운 평형, 단지 색
+   │  └─ metrics/                ✅ floor.ts(층별 시세) / 5단계 인사이트 계산
    ├─ providers/                 ── 외부 데이터 소스 (인터페이스 + 구현)
    │  ├─ transactions/types.ts   ✅ TransactionProvider
    │  │  ├─ molit.ts, parse.ts   ✅ 국토부 실거래 (매매·전월세, XML/JSON)
@@ -48,7 +49,7 @@ apt-compare/
    │  ├─ regions.ts              ✅ 시군구 표 (src/data/regions.json)
    │  └─ complex-service.ts      ✅ 검색·상세 조립, 오류 → HTTP 응답
    ├─ store/                     ── 클라이언트 상태 (localStorage)
-   │     ✅ local.ts, recent.ts(최근 본 단지), complex-meta.ts(세대수 직접 입력) / 4단계 compare.ts
+   │     ✅ local.ts, recent.ts(최근 본 단지), complex-meta.ts(세대수 직접 입력) · compare.ts(비교함, 최대 5개, 색 고정)
    └─ components/
       ├─ ui/                        Skeleton, Toast, FormulaTip(계산식 툴팁), Empty/ErrorState, Delta(▲▼)
       ├─ search/  complex/  news/  compare/  insights/

@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { CompareBar } from "@/components/compare/CompareBar";
+import { ToastHost } from "@/components/ui/Toast";
 
 export const metadata: Metadata = {
   title: "아파트 비교",
@@ -12,7 +14,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ko">
       <body className="min-h-dvh bg-slate-50 text-slate-900">
-        <div className="mx-auto max-w-5xl px-4 py-4 sm:px-6">{children}</div>
+        {/* 아래 여백: 고정 비교함 바에 내용이 가리지 않도록 */}
+        <div className="mx-auto max-w-5xl px-4 pt-4 pb-24 sm:px-6">{children}</div>
+        <CompareBar />
+        <ToastHost />
       </body>
     </html>
   );

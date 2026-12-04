@@ -45,3 +45,8 @@ export function useManualListings(complexId: ComplexId): Listing[] {
   const [all] = useLocal<Listing[]>(KEY, EMPTY);
   return useMemo(() => all.filter((l) => l.complexId === complexId), [all, complexId]);
 }
+
+/** 화면용: 모든 단지의 직접 입력 호가 (비교 표) */
+export function useAllManualListings(): Listing[] {
+  return useLocal<Listing[]>(KEY, EMPTY)[0];
+}

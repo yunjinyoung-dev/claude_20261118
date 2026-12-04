@@ -7,6 +7,7 @@ import type { Region } from "@/domain/types";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState, Notice } from "@/components/ui/States";
 import { SampleBanner } from "@/components/ui/SampleBanner";
+import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 
 type State =
   | { kind: "idle" }
@@ -109,8 +110,8 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
       ) : (
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
           {data.complexes.map((c) => (
-            <li key={c.id}>
-              <Link href={`/complex/${encodeURIComponent(c.id)}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50">
+            <li key={c.id} className="flex items-center gap-2 pr-3 hover:bg-slate-50">
+              <Link href={`/complex/${encodeURIComponent(c.id)}`} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-4">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{c.name}</p>
                   <p className="text-xs text-slate-500">
@@ -120,6 +121,7 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
                 </div>
                 <span className="shrink-0 text-xs text-slate-500">거래 {c.tradeCount}건</span>
               </Link>
+              <AddToCompareButton compact item={{ id: c.id, name: c.name, regionLabel: regionLabel(c.region), umdNm: c.umdNm }} />
             </li>
           ))}
         </ul>
