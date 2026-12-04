@@ -7,6 +7,7 @@ import type { Complex, Region, RentDeal, TradeDeal, YearMonth } from "@/domain/t
 import { getTransactionProvider } from "@/providers/transactions";
 import { normalizeJibun, normalizeName } from "@/providers/transactions/parse";
 import { TransactionApiError, type RentRow, type TradeRow } from "@/providers/transactions/types";
+import { indexInfo, searchComplexIndex } from "./complex-index";
 import { REGIONS, regionByCode } from "./regions";
 
 export class NotFoundError extends Error {}
@@ -38,6 +39,15 @@ async function fetchMonths<T>(months: YearMonth[], load: (ym: YearMonth) => Prom
 /* ───────────── 검색 ───────────── */
 
 export async function searchComplexes(query: string, lawdCd?: string): Promise<ComplexSearchResponse> {
+  const provider = getTransactionProvider();
+  // 1) 단지명 검색: 전국 단지 목록 (지역을 직접 고른 경우·예시 데이터 모드는 제외)
+  if (!lawdCd && provider.name === "molit") {
+    const { complexes, total } = searchComplexIndex(query);
+    if (total > 0) {
+      return { status: "ok", source: "molit", scope: "index", complexes, total, indexInfo, warnings: [] };
+    }
+  }
+  // 2) 지역 실시간 조회 (목록에 없는 신규 단지, 지역만 입력한 경우)
   const resolved = resolveQuery(query, REGIONS);
   let regions = resolved.regions;
   if (lawdCd) {
@@ -45,13 +55,14 @@ export async function searchComplexes(query: string, lawdCd?: string): Promise<C
     regions = r ? [r] : [];
   }
   if (regions.length === 0) {
-    return { status: "need_region", message: "지역명(구·시·군 또는 동)을 함께 입력해 주세요. 예: 마포 래미안, 잠실 엘스" };
+    return provider.name === "molit"
+      ? { status: "not_found", message: `'${query}'에 맞는 단지를 찾지 못했어요. 최근 1년간 매매 거래가 있었던 단지만 검색됩니다. 단지명 일부만 넣어 보세요.` }
+      : { status: "need_region", message: "지역명(구·시·군 또는 동)을 함께 입력해 주세요. 예: 마포 래미안, 잠실 엘스" };
   }
   if (regions.length > 1) {
     return { status: "ambiguous", regions: regions.slice(0, 30).map(toRegion) };
   }
   const region = regions[0];
-  const provider = getTransactionProvider();
   const months = recentMonths(12);
   const { rows, warnings } = await fetchMonths(months, (ym) => provider.getTrades(region.lawdCd, ym), "매매");
 
@@ -72,9 +83,8 @@ export async function searchComplexes(query: string, lawdCd?: string): Promise<C
   const complexes = [...map.values()]
     .filter((c) => !dong || c.umdNm === dong)
     .filter((c) => tokens.every((tok) => normalizeName(c.name).includes(tok)))
-    .sort((a, b) => b.tradeCount - a.tradeCount)
-    .slice(0, 60);
-  return { status: "ok", source: provider.name, region: toRegion(region), dong, complexes, warnings };
+    .sort((a, b) => b.tradeCount - a.tradeCount);
+  return { status: "ok", source: provider.name, scope: "region", region: toRegion(region), dong, complexes: complexes.slice(0, 60), total: complexes.length, warnings };
 }
 
 /* ───────────── 상세 ───────────── */

@@ -52,7 +52,7 @@ export function ComplexSearch() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="지역 + 단지명 (예: 마포 래미안, 잠실 엘스)"
+          placeholder="단지명 (예: 헬리오시티, 래미안, 서초 래미안)"
           aria-label="단지 검색"
           className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />
@@ -74,7 +74,7 @@ export function ComplexSearch() {
 }
 
 function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRegion: (r: Region) => void }) {
-  if (data.status === "need_region") return <Notice>{data.message}</Notice>;
+  if (data.status === "need_region" || data.status === "not_found") return <Notice>{data.message}</Notice>;
   if (data.status === "ambiguous") {
     return (
       <div className="space-y-2">
@@ -100,12 +100,21 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
         <Notice key={w}>{w}</Notice>
       ))}
       <p className="text-xs text-slate-500">
-        {regionLabel(data.region)}
-        {data.dong ? ` ${data.dong}` : ""} · 최근 12개월 매매가 있었던 단지 {data.complexes.length}곳 (거래 많은 순)
+        {data.scope === "index" ? (
+          <>
+            전국 {data.total.toLocaleString("ko-KR")}곳{data.total > data.complexes.length ? ` 중 ${data.complexes.length}곳` : ""} (이름이 잘 맞는 순)
+            {data.total > data.complexes.length && " · 지역명을 함께 넣으면 좁혀져요"}
+          </>
+        ) : (
+          <>
+            {data.region ? regionLabel(data.region) : ""}
+            {data.dong ? ` ${data.dong}` : ""} · 최근 12개월 매매가 있었던 단지 {data.total}곳 (거래 많은 순)
+          </>
+        )}
       </p>
       {data.complexes.length === 0 ? (
         <EmptyState title="조건에 맞는 단지가 없어요">
-          최근 12개월 동안 거래가 없는 단지는 검색되지 않습니다. 단지명을 줄여서 검색해 보세요.
+          최근 12개월 동안 매매가 없는 단지는 검색되지 않습니다. 단지명을 줄여서 검색해 보세요.
         </EmptyState>
       ) : (
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
@@ -115,11 +124,15 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
                 <div className="min-w-0">
                   <p className="truncate font-medium">{c.name}</p>
                   <p className="text-xs text-slate-500">
-                    {c.umdNm}
+                    {regionLabel(c.region)} {c.umdNm}
                     {c.buildYear ? ` · ${c.buildYear}년 준공` : ""}
                   </p>
                 </div>
-                <span className="shrink-0 text-xs text-slate-500">거래 {c.tradeCount}건</span>
+                <span className="shrink-0 text-right text-xs text-slate-500">
+                  1년 거래
+                  <br />
+                  {c.tradeCount}건
+                </span>
               </Link>
               <AddToCompareButton compact item={{ id: c.id, name: c.name, regionLabel: regionLabel(c.region), umdNm: c.umdNm }} />
             </li>

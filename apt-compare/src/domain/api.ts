@@ -20,9 +20,23 @@ export interface ComplexSummary {
 }
 
 export type ComplexSearchResponse =
-  | { status: "ok"; source: DataSource; region: Region; dong?: string; complexes: ComplexSummary[]; warnings: string[] }
+  | {
+      status: "ok";
+      source: DataSource;
+      /** index: 전국 단지 목록에서 이름 검색 / region: 한 지역 실시간 조회 */
+      scope: "index" | "region";
+      region?: Region;
+      dong?: string;
+      complexes: ComplexSummary[];
+      /** 조건에 맞는 전체 단지 수 (화면에는 일부만) */
+      total: number;
+      /** 전국 단지 목록 기준 (scope=index) */
+      indexInfo?: { builtAt: string; from: string; to: string };
+      warnings: string[];
+    }
   | { status: "ambiguous"; regions: Region[] }
-  | { status: "need_region"; message: string };
+  | { status: "need_region"; message: string }
+  | { status: "not_found"; message: string };
 
 export interface ComplexDetailResponse {
   source: DataSource;
