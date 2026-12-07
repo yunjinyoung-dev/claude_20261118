@@ -1,7 +1,17 @@
 import "server-only";
 import type { BuildingRatios, ComplexInfo } from "@/domain/api";
-import { jibunFromKaptAddr, splitJibun, toBuildingRatios, toComplexExtra } from "@/domain/complex-extra";
-import { addressHasJibun, matchKapt, rankKapt, type KaptListItem } from "@/domain/kapt-match";
+import {
+  jibunFromKaptAddr,
+  splitJibun,
+  toBuildingRatios,
+  toComplexExtra,
+} from "@/domain/complex-extra";
+import {
+  addressHasJibun,
+  matchKapt,
+  rankKapt,
+  type KaptListItem,
+} from "@/domain/kapt-match";
 import type { Complex } from "@/domain/types";
 import { cached, createLimiter } from "@/server/cache";
 import { parseResponse, type RawItem } from "@/providers/transactions/parse";
@@ -36,13 +46,29 @@ function parseAny(text: string): { items: RawItem[]; totalCount: number } {
   if (body.startsWith("{")) {
     const j = JSON.parse(body);
     const gw = j?.OpenAPI_ServiceResponse?.cmmMsgHeader;
-    if (gw) throw toError(String(gw.returnReasonCode), String(gw.returnAuthMsg ?? gw.errMsg));
+    if (gw)
+      throw toError(
+        String(gw.returnReasonCode),
+        String(gw.returnAuthMsg ?? gw.errMsg),
+      );
     const header = j?.response?.header ?? {};
-    if (header.resultCode && header.resultCode !== "00" && header.resultCode !== "000") throw toError(String(header.resultCode), String(header.resultMsg));
+    if (
+      header.resultCode &&
+      header.resultCode !== "00" &&
+      header.resultCode !== "000"
+    )
+      throw toError(String(header.resultCode), String(header.resultMsg));
     const b = j?.response?.body ?? {};
     let items = b.items?.item ?? b.items ?? b.item ?? [];
     if (!Array.isArray(items)) items = [items];
-    const norm = (items as Record<string, unknown>[]).map((it) => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, v == null ? undefined : String(v).trim()])));
+    const norm = (items as Record<string, unknown>[]).map((it) =>
+      Object.fromEntries(
+        Object.entries(it).map(([k, v]) => [
+          k,
+          v == null ? undefined : String(v).trim(),
+        ]),
+      ),
+    );
     return { items: norm, totalCount: Number(b.totalCount ?? norm.length) };
   }
   const parsed = parseResponse(body);
@@ -50,15 +76,24 @@ function parseAny(text: string): { items: RawItem[]; totalCount: number } {
   if (!parsed.items.length && body.includes("<item>") === false) {
     // <body><item>...</item></body> 가 아니라 필드가 바로 오는 형식
     const it: RawItem = {};
-    for (const f of body.matchAll(/<(kapt\w+|doroJuso|hoCnt|bjdCode)>([\s\S]*?)<\/\1>/g)) it[f[1]] = f[2].trim();
+    for (const f of body.matchAll(
+      /<(kapt\w+|doroJuso|hoCnt|bjdCode)>([\s\S]*?)<\/\1>/g,
+    ))
+      it[f[1]] = f[2].trim();
     if (Object.keys(it).length) return { items: [it], totalCount: 1 };
   }
   return parsed;
 }
 
 function toError(code: string, msg: string) {
-  if (["20", "30", "31", "32"].includes(code) || /SERVICE_KEY|NOT_REGISTERED/i.test(msg)) {
-    return new KaptError(`K-apt 단지정보 API 인증 실패(${code}: ${msg})`, "auth");
+  if (
+    ["20", "30", "31", "32"].includes(code) ||
+    /SERVICE_KEY|NOT_REGISTERED/i.test(msg)
+  ) {
+    return new KaptError(
+      `K-apt 단지정보 API 인증 실패(${code}: ${msg})`,
+      "auth",
+    );
   }
   return new KaptError(`K-apt 단지정보 API 오류(${code}: ${msg})`, "upstream");
 }
@@ -69,15 +104,27 @@ export class KaptComplexInfoProvider {
   private authFailedAt = 0;
 
   constructor(serviceKey: string) {
-    this.key = serviceKey.includes("%") ? decodeURIComponent(serviceKey) : serviceKey;
+    this.key = serviceKey.includes("%")
+      ? decodeURIComponent(serviceKey)
+      : serviceKey;
   }
 
   private async get(url: string, params: Record<string, string>, ttl: number) {
     const u = new URL(url);
-    u.search = new URLSearchParams({ serviceKey: this.key, _type: "json", ...params }).toString();
-    const res = await limit(() => fetch(u, { next: { revalidate: ttl }, signal: AbortSignal.timeout(12000) }));
+    u.search = new URLSearchParams({
+      serviceKey: this.key,
+      _type: "json",
+      ...params,
+    }).toString();
+    const res = await limit(() =>
+      fetch(u, {
+        next: { revalidate: ttl },
+        signal: AbortSignal.timeout(12000),
+      }),
+    );
     const text = await res.text();
-    if (!res.ok && !/[<{]/.test(text.trim()[0] ?? "")) throw new KaptError(`K-apt HTTP ${res.status}`, "upstream");
+    if (!res.ok && !/[<{]/.test(text.trim()[0] ?? ""))
+      throw new KaptError(`K-apt HTTP ${res.status}`, "upstream");
     return parseAny(text);
   }
 
@@ -86,8 +133,22 @@ export class KaptComplexInfoProvider {
     return cached(`kapt:list:${lawdCd}`, 7 * DAY, async () => {
       const out: KaptListItem[] = [];
       for (let page = 1; page <= 10; page++) {
-        const { items, totalCount } = await this.get(LIST_URL, { sigunguCode: lawdCd, pageNo: String(page), numOfRows: "1000" }, 7 * DAY);
-        out.push(...items.filter((i) => i.kaptCode && i.kaptName).map((i) => ({ kaptCode: i.kaptCode!, kaptName: i.kaptName!, bjdCode: i.bjdCode, as3: i.as3, as4: i.as4 })));
+        const { items, totalCount } = await this.get(
+          LIST_URL,
+          { sigunguCode: lawdCd, pageNo: String(page), numOfRows: "1000" },
+          7 * DAY,
+        );
+        out.push(
+          ...items
+            .filter((i) => i.kaptCode && i.kaptName)
+            .map((i) => ({
+              kaptCode: i.kaptCode!,
+              kaptName: i.kaptName!,
+              bjdCode: i.bjdCode,
+              as3: i.as3,
+              as4: i.as4,
+            })),
+        );
         if (out.length >= totalCount || items.length === 0) break;
       }
       return out;
@@ -95,27 +156,81 @@ export class KaptComplexInfoProvider {
   }
 
   private basis(kaptCode: string) {
-    return cached(`kapt:basis:${kaptCode}`, 30 * DAY, async () => (await this.get(BASIS_URL, { kaptCode }, 30 * DAY)).items[0] ?? {});
+    return cached(
+      `kapt:basis:${kaptCode}`,
+      30 * DAY,
+      async () =>
+        (await this.get(BASIS_URL, { kaptCode }, 30 * DAY)).items[0] ?? {},
+    );
   }
 
   private detail(kaptCode: string) {
-    return cached(`kapt:detail:${kaptCode}`, 30 * DAY, async () => (await this.get(DETAIL_URL, { kaptCode }, 30 * DAY)).items[0] ?? {});
+    return cached(
+      `kapt:detail:${kaptCode}`,
+      30 * DAY,
+      async () =>
+        (await this.get(DETAIL_URL, { kaptCode }, 30 * DAY)).items[0] ?? {},
+    );
   }
 
   private ledgerAuthFailedAt = 0;
 
+  /** 재건축 단지는 실거래 지번(현재)과 K-apt 주소 지번(옛 지번)이 다를 수 있어 차례로 시도 */
+  async buildingRatiosAny(
+    bjdCode: string | undefined,
+    jibuns: (string | undefined)[],
+  ): Promise<BuildingRatios> {
+    let last: BuildingRatios = {
+      status: "not_found",
+      message: "지번을 알 수 없어 건축물대장을 찾지 못했어요.",
+    };
+    for (const j of [...new Set(jibuns.filter(Boolean))]) {
+      last = await this.buildingRatios(bjdCode, j);
+      if (last.status === "ok" || last.status === "unavailable") return last;
+    }
+    return last;
+  }
+
   /** 건축물대장 용적률·건폐율 (30일 캐시). 법정동코드 10자리 + 지번 */
-  async buildingRatios(bjdCode: string | undefined, jibun: string | undefined): Promise<BuildingRatios> {
+  async buildingRatios(
+    bjdCode: string | undefined,
+    jibun: string | undefined,
+  ): Promise<BuildingRatios> {
     const j = splitJibun(jibun);
-    if (!bjdCode || bjdCode.length !== 10 || !j) return { status: "not_found", message: "지번을 알 수 없어 건축물대장을 찾지 못했어요." };
-    if (Date.now() - this.ledgerAuthFailedAt < 10 * 60_000) return ledgerUnavailable;
-    const params = { sigunguCd: bjdCode.slice(0, 5), bjdongCd: bjdCode.slice(5), platGbCd: j.mountain ? "1" : "0", bun: j.bun, ji: j.ji, numOfRows: "100", pageNo: "1" };
+    if (!bjdCode || bjdCode.length !== 10 || !j)
+      return {
+        status: "not_found",
+        message: "지번을 알 수 없어 건축물대장을 찾지 못했어요.",
+      };
+    if (Date.now() - this.ledgerAuthFailedAt < 10 * 60_000)
+      return ledgerUnavailable;
+    const params = {
+      sigunguCd: bjdCode.slice(0, 5),
+      bjdongCd: bjdCode.slice(5),
+      platGbCd: j.mountain ? "1" : "0",
+      bun: j.bun,
+      ji: j.ji,
+      numOfRows: "100",
+      pageNo: "1",
+    };
     try {
-      return await cached(`ledger:${bjdCode}:${j.bun}-${j.ji}`, 30 * DAY, async () => {
-        const recap = await this.get(`${LEDGER_BASE}/getBrRecapTitleInfo`, params, 30 * DAY);
-        const titles = recap.items.length ? { items: [] } : await this.get(`${LEDGER_BASE}/getBrTitleInfo`, params, 30 * DAY);
-        return toBuildingRatios(recap.items, titles.items);
-      });
+      return await cached(
+        `ledger:${bjdCode}:${j.bun}-${j.ji}`,
+        30 * DAY,
+        async () => {
+          // 건축HUB는 가끔 "서비스 연결실패(05)"를 내므로 한 번 더 시도
+          const get = (op: string) =>
+            this.get(`${LEDGER_BASE}/${op}`, params, 30 * DAY).catch((e) => {
+              if (e instanceof KaptError && e.code === "auth") throw e;
+              return this.get(`${LEDGER_BASE}/${op}`, params, 30 * DAY);
+            });
+          const recap = await get("getBrRecapTitleInfo");
+          const titles = recap.items.length
+            ? { items: [] }
+            : await get("getBrTitleInfo");
+          return toBuildingRatios(recap.items, titles.items);
+        },
+      );
     } catch (e) {
       if (e instanceof KaptError && e.code === "auth") {
         this.ledgerAuthFailedAt = Date.now();
@@ -127,7 +242,9 @@ export class KaptComplexInfoProvider {
   }
 
   /** 실패해도 던지지 않고 상태로 돌려준다 (상세 화면은 그대로 보여야 하므로) */
-  async lookup(complex: Pick<Complex, "name" | "umdNm" | "region" | "jibun">): Promise<ComplexInfo> {
+  async lookup(
+    complex: Pick<Complex, "name" | "umdNm" | "region" | "jibun">,
+  ): Promise<ComplexInfo> {
     if (Date.now() - this.authFailedAt < 10 * 60_000) return unavailableAuth;
     try {
       const list = await this.listSigungu(complex.region.lawdCd);
@@ -135,9 +252,15 @@ export class KaptComplexInfoProvider {
       let m: { item: KaptListItem; score: number } | null = null;
       let b: RawItem | undefined;
       if (complex.jibun) {
-        const top = rankKapt(complex, list).filter((c) => c.sameDong && c.score >= 20).slice(0, 3);
-        const infos = await Promise.all(top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)));
-        const i = infos.findIndex((info) => addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun));
+        const top = rankKapt(complex, list)
+          .filter((c) => c.sameDong && c.score >= 20)
+          .slice(0, 3);
+        const infos = await Promise.all(
+          top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)),
+        );
+        const i = infos.findIndex((info) =>
+          addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun),
+        );
         if (i >= 0) {
           m = { item: top[i].item, score: 100 };
           b = infos[i];
@@ -145,18 +268,32 @@ export class KaptComplexInfoProvider {
       }
       // 2) 주소로 못 찾으면 이름만으로
       m ??= matchKapt(complex, list);
-      if (!m) return { status: "not_matched", message: "공동주택 단지정보에서 같은 단지를 찾지 못했어요." };
+      if (!m)
+        return {
+          status: "not_matched",
+          message: "공동주택 단지정보에서 같은 단지를 찾지 못했어요.",
+        };
       b ??= await this.basis(m.item.kaptCode);
-      const n = (s?: string) => (s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : undefined);
+      const n = (s?: string) =>
+        s && Number.isFinite(Number(s)) && Number(s) > 0
+          ? Number(s)
+          : undefined;
       const households = n(b.kaptdaCnt) ?? n(b.hoCnt);
-      if (!households) return { status: "not_matched", message: "단지정보에 세대수가 없어요." };
+      if (!households)
+        return {
+          status: "not_matched",
+          message: "단지정보에 세대수가 없어요.",
+        };
       // 부가정보: 상세정보·건축물대장은 실패해도 세대수는 보여준다
       const [detail, building] = await Promise.all([
         this.detail(m.item.kaptCode).catch((e: Error) => {
           console.warn("[kapt] detail", e.message);
           return undefined;
         }),
-        this.buildingRatios(b.bjdCode ?? m.item.bjdCode, jibunFromKaptAddr(b.kaptAddr) ?? complex.jibun),
+        this.buildingRatiosAny(b.bjdCode ?? m.item.bjdCode, [
+          complex.jibun,
+          jibunFromKaptAddr(b.kaptAddr),
+        ]),
       ]);
       const extra = { ...toComplexExtra(b, detail, households), building };
       return {
@@ -176,17 +313,22 @@ export class KaptComplexInfoProvider {
         return unavailableAuth;
       }
       console.warn("[kapt]", (e as Error).message);
-      return { status: "error", message: "단지정보(세대수)를 불러오지 못했어요." };
+      return {
+        status: "error",
+        message: "단지정보(세대수)를 불러오지 못했어요.",
+      };
     }
   }
 }
 
 const unavailableAuth: ComplexInfo = {
   status: "unavailable",
-  message: "세대수 자동 조회는 공공데이터포털 「공동주택 단지 목록제공」·「공동주택 기본 정보제공」 서비스 활용신청 승인 후 동작합니다.",
+  message:
+    "세대수 자동 조회는 공공데이터포털 「공동주택 단지 목록제공」·「공동주택 기본 정보제공」 서비스 활용신청 승인 후 동작합니다.",
 };
 
 const ledgerUnavailable: BuildingRatios = {
   status: "unavailable",
-  message: "용적률·건폐율은 공공데이터포털 「국토교통부_건축HUB_건축물대장정보 서비스」 활용신청 승인 후 표시됩니다.",
+  message:
+    "용적률·건폐율은 공공데이터포털 「국토교통부_건축HUB_건축물대장정보 서비스」 활용신청 승인 후 표시됩니다.",
 };

@@ -77,7 +77,12 @@ export function jibunFromKaptAddr(addr?: string): string | undefined {
  * 총괄표제부가 있으면 그것을, 없으면 표제부 중 용적률이 있는 첫 건물을 쓴다.
  */
 export function toBuildingRatios(recap: Raw[], titles: Raw[]): BuildingRatios {
-  const pick = (rows: Raw[]) => rows.find((r) => pos(r.vlRat) != null || pos(r.bcRat) != null);
+  // 공동주택(아파트) 대장을 우선, 그중 세대수가 가장 많은 것 (같은 지번의 상가·교육센터 등 제외)
+  const pick = (rows: Raw[]) => {
+    const ok = rows.filter((r) => pos(r.vlRat) != null || pos(r.bcRat) != null);
+    const homes = ok.filter((r) => /공동주택|아파트/.test(`${r.mainPurpsCdNm ?? ""}${r.etcPurps ?? ""}`));
+    return (homes.length ? homes : ok).sort((a, b) => (num(b.hhldCnt) ?? 0) - (num(a.hhldCnt) ?? 0))[0];
+  };
   const r = pick(recap) ?? pick(titles);
   if (!r) return { status: "not_found", message: "건축물대장에서 용적률을 찾지 못했어요." };
   const round1 = (n?: number) => (n == null ? undefined : Math.round(n * 10) / 10);

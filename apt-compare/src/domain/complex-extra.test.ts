@@ -50,4 +50,11 @@ describe("toBuildingRatios", () => {
     expect(toBuildingRatios([], [{ vlRat: "0" }, { vlRat: "249.9", bcRat: "17" }])).toMatchObject({ far: 249.9, bcr: 17 });
     expect(toBuildingRatios([], []).status).toBe("not_found");
   });
+  it("같은 지번의 부속 건물보다 공동주택 우선", () => {
+    const r = toBuildingRatios([], [
+      { vlRat: "143.09", mainPurpsCdNm: "노유자시설", hhldCnt: "1" },
+      { vlRat: "255.1", mainPurpsCdNm: "공동주택", hhldCnt: "60" },
+    ]);
+    expect(r).toMatchObject({ far: 255.1 });
+  });
 });
