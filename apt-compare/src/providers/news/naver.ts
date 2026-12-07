@@ -1,7 +1,6 @@
 import "server-only";
 import { hashId, normalizeUrl, stripHtml } from "@/domain/news";
 import type { NewsArticle } from "@/domain/types";
-import { NEWS_REVALIDATE_SECONDS } from "./keywords";
 import { pressFromUrl } from "./press";
 import { NewsApiError, type NewsProvider, type NewsQuery } from "./types";
 
@@ -47,7 +46,7 @@ export class NaverNewsProvider implements NewsProvider {
     try {
       res = await fetch(url, {
         headers: this.headers(),
-        next: { revalidate: NEWS_REVALIDATE_SECONDS },
+        cache: "no-store",
         signal: AbortSignal.timeout(10000),
       });
     } catch (e) {

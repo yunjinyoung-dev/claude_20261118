@@ -1,7 +1,6 @@
 import "server-only";
 import { hashId, stripHtml } from "@/domain/news";
 import type { NewsArticle } from "@/domain/types";
-import { NEWS_REVALIDATE_SECONDS } from "./keywords";
 import { NewsApiError, type NewsProvider, type NewsQuery } from "./types";
 
 /**
@@ -16,7 +15,8 @@ export class GoogleNewsProvider implements NewsProvider {
     const url = `https://news.google.com/rss/search?${new URLSearchParams({ q: `${keyword} when:2d`, hl: "ko", gl: "KR", ceid: "KR:ko" })}`;
     let xml: string;
     try {
-      const res = await fetch(url, { next: { revalidate: NEWS_REVALIDATE_SECONDS }, signal: AbortSignal.timeout(10000) });
+      // Vercel 데이터 캐시(revalidate)는 갱신이 멈춰 어제 결과를 계속 줄 수 있어 쓰지 않는다. 10분 캐시는 news-service가 담당
+      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       xml = await res.text();
     } catch (e) {
