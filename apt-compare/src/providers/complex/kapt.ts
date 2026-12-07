@@ -233,6 +233,7 @@ export class KaptComplexInfoProvider {
       );
     } catch (e) {
       if (e instanceof KaptError && e.code === "auth") {
+        console.warn("[ledger] auth", e.message);
         this.ledgerAuthFailedAt = Date.now();
         return ledgerUnavailable;
       }
