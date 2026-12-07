@@ -61,7 +61,7 @@ export function ComplexInsights({
         <InsightCard
           title="호가 괴리율"
           formula={ASKING_GAP_FORMULA}
-          empty={!m.gap && (listings.some((l) => l.kind === "trade") ? "이 평형의 실거래가 없어 비교할 수 없어요." : <>아래 &lsquo;현재 매물 호가&rsquo;에 매매 호가를 입력하면 계산돼요.</>)}
+          empty={!m.gap && (listings.some((l) => l.kind === "trade") ? "이 평형의 실거래가 없어 비교할 수 없어요." : <>아래 &lsquo;현재 매물 호가&rsquo;에 매매 호가를 붙여넣거나 입력하면 계산돼요.</>)}
           badge={m.gap && <Badge tone={m.gap.ratio > 0.1 ? "up" : m.gap.ratio < 0 ? "down" : "neutral"}>{m.gap.ratio > 0.1 ? "호가 높음" : m.gap.ratio < 0 ? "실거래보다 쌈" : "실거래 수준"}</Badge>}
         >
           {m.gap && (
@@ -72,6 +72,11 @@ export function ComplexInsights({
               <p className="mt-1 text-sm text-slate-600">
                 최저 호가 <b>{formatManwon(m.gap.ask)}</b> vs 실거래 <b>{formatManwon(m.gap.reference)}</b>
               </p>
+              {m.gap.medianAsk != null && (
+                <p className="text-sm text-slate-600">
+                  중간 호가 <b>{formatManwon(m.gap.medianAsk)}</b> 기준 <Delta ratio={m.gap.medianRatio} />
+                </p>
+              )}
               <p className="text-xs text-slate-500">
                 차이 {m.gap.amount >= 0 ? "+" : ""}
                 {formatManwon(m.gap.amount)} · 기준: {m.gap.referenceLabel} · 호가 {m.gap.listingCount}건 중 최저 ({dot(m.gap.askListing.observedAt)} 확인)

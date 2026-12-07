@@ -34,7 +34,7 @@ apt-compare/
    │  ├─ complex/types.ts        ✅ ComplexProvider, ComplexInfoEnricher
    │  │  (단지 목록은 server/complex-service.ts에서 거래 데이터로 생성)
    │  ├─ listings/types.ts       ✅ ListingProvider + 네이버부동산 검색 링크
-   │  │  └─ manual.ts            ✅ ManualListingProvider (localStorage)
+   │  │  └─ manual.ts            ✅ ManualListingProvider (localStorage) — 직접 입력 + 붙여넣기(domain/listing-paste.ts: 사용자가 복사한 매물 글자를 브라우저에서 정리, 서버 전송·자동 수집 없음)
    │  └─ news/
    │     ├─ types.ts             ✅ NewsProvider
    │     ├─ keywords.ts          ✅ 검색어·탭·카테고리 규칙

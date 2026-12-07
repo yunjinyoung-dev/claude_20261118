@@ -247,9 +247,17 @@ export function ComplexDetail({ id }: { id: string }) {
       {/* 매물 호가 */}
       <section id="listings" className="scroll-mt-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <h2 className="mb-3 font-semibold">
-          현재 매물 호가 <span className="text-xs font-normal text-slate-500">{area ? `${area.key}㎡` : ""} · 직접 입력</span>
+          현재 매물 호가 <span className="text-xs font-normal text-slate-500">{area ? `${area.key}㎡` : ""} · 붙여넣기·직접 입력</span>
         </h2>
-        <ListingPanel key={areaKey} complexId={complex.id} complexName={complex.name} regionHint={complex.region.sigungu} areas={complex.areas} areaKey={areaKey} />
+        <ListingPanel
+          key={areaKey}
+          complexId={complex.id}
+          complexName={complex.name}
+          regionHint={complex.region.sigungu}
+          areas={complex.areas}
+          areaKey={areaKey}
+          maxFloor={Math.max(0, ...data!.trades.map((t) => t.floor)) || undefined}
+        />
       </section>
 
       {/* 거래 내역 */}

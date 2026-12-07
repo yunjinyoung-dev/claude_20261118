@@ -103,8 +103,14 @@ export interface Listing {
   price: Manwon;
   monthlyRent?: Manwon;
   floor?: number;
+  /** 층 대신 "고/중/저"만 알 때 */
+  floorBand?: "low" | "mid" | "high";
+  totalFloors?: number;
+  /** 동 (예: "101동") */
+  dong?: string;
+  direction?: string;
   memo?: string;
-  /** 출처 표기 (예: "직접 입력") */
+  /** 출처 표기 (예: "직접 입력", "붙여넣기") */
   source: string;
   /** 사용자가 확인한 시점 — 오래된 호가 경고용 */
   observedAt: ISODate;

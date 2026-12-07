@@ -17,7 +17,7 @@ const between = (from: YearMonth, to: YearMonth) => (d: { date: string }) => {
 /* ───────────── 1. 호가 괴리율 ───────────── */
 
 export const ASKING_GAP_FORMULA =
-  "호가 괴리율 = (직접 입력한 매매 호가 중 최저가 − 기준 실거래가) ÷ 기준 실거래가. 기준 실거래가 = 최근 3개월 매매 중위가 (없으면 가장 최근 거래 1건).";
+  "호가 괴리율 = (입력·붙여넣은 매매 호가 중 최저가 − 기준 실거래가) ÷ 기준 실거래가. 호가가 3건 이상이면 중간 호가 기준 괴리율도 함께 표시. 기준 실거래가 = 최근 3개월 매매 중위가 (없으면 가장 최근 거래 1건).";
 
 export interface AskingGap {
   ask: Manwon;
@@ -27,6 +27,9 @@ export interface AskingGap {
   ratio: number;
   amount: Manwon;
   listingCount: number;
+  /** 호가가 3건 이상이면 중간 호가와 그 괴리율 (최저가는 급매·저층에 치우칠 수 있어서) */
+  medianAsk?: Manwon;
+  medianRatio?: number;
 }
 
 export function askingGap(
@@ -48,7 +51,18 @@ export function askingGap(
     referenceLabel = `최근 거래 ${last.date.slice(2).replaceAll("-", ".")}`;
   }
   const ask = asks[0].price;
-  return { ask, askListing: asks[0], reference, referenceLabel, ratio: (ask - reference) / reference, amount: ask - reference, listingCount: asks.length };
+  const medianAsk = asks.length >= 3 ? median(asks.map((a) => a.price))! : undefined;
+  return {
+    ask,
+    askListing: asks[0],
+    reference,
+    referenceLabel,
+    ratio: (ask - reference) / reference,
+    amount: ask - reference,
+    listingCount: asks.length,
+    medianAsk,
+    medianRatio: medianAsk != null ? (medianAsk - reference) / reference : undefined,
+  };
 }
 
 /* ───────────── 2. 전고점 대비 ───────────── */
