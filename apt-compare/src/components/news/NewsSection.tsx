@@ -130,7 +130,7 @@ export function NewsSection() {
           )}
 
           <p className="text-[11px] text-slate-400">
-            네이버 검색 API로 수집한 제목·요약입니다. 기사를 누르면 언론사 원문으로 이동합니다. {interest.length > 0 && `'내 관심지역'은 최근 본 단지의 지역명(${interest.slice(0, 4).join(", ")}${interest.length > 4 ? " 등" : ""})이 제목에 들어간 기사입니다.`}
+            구글 뉴스·국토교통부 보도자료 RSS에서 모은 제목·요약입니다. 기사를 누르면 언론사 원문으로 이동합니다. {interest.length > 0 && `'내 관심지역'은 최근 본 단지의 지역명(${interest.slice(0, 4).join(", ")}${interest.length > 4 ? " 등" : ""})이 제목에 들어간 기사입니다.`}
           </p>
         </>
       )}

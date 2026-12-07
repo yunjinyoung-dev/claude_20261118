@@ -181,7 +181,18 @@ export function buildDigest(
   // 관심지역 기사(최신 5건)를 먼저, 나머지는 최신순
   const interestFirst = pool.filter((a) => a.interest).slice(0, 5);
   const ids = new Set(interestFirst.map((a) => a.id));
-  const articles = [...interestFirst, ...pool.filter((a) => !ids.has(a.id))].slice(0, limit);
+  const rest = pool.filter((a) => !ids.has(a.id));
+  // 탭마다 기사가 충분하도록: 전체 최신 limit건 + 카테고리별 최신 30건 (최신순 유지)
+  const pick = new Set(rest.slice(0, limit).map((a) => a.id));
+  for (const c of ["realestate", "rate_loan", "policy", "subscription"] as NewsCategory[]) {
+    for (const a of rest.filter((x) => x.categories.includes(c)).slice(0, 30)) pick.add(a.id);
+  }
+  const articles = [...interestFirst, ...rest.filter((a) => pick.has(a.id))];
+  const sourceCounts: Record<string, number> = {};
+  for (const a of all) {
+    const k = a.provider.replace(/^rss:/, "");
+    sourceCounts[k] = (sourceCounts[k] ?? 0) + 1;
+  }
 
   return {
     status: "ok",
@@ -195,5 +206,6 @@ export function buildDigest(
     ).length,
     fetchedAt: base.fetchedAt,
     warnings: base.warnings,
+    sourceCounts,
   };
 }

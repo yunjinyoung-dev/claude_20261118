@@ -152,6 +152,8 @@ export interface NewsDigest {
   fetchedAt: string;
   /** 일부 제공자/키워드가 실패한 경우 경고 (전체 실패 시에도 200 + 빈 목록) */
   warnings: string[];
+  /** 출처별 수집 건수 (google, 국토교통부, naver …) */
+  sourceCounts?: Record<string, number>;
 }
 
 /* ───────────── 비교 ───────────── */
