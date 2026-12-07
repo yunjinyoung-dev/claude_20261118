@@ -4,7 +4,7 @@ import { formatManwon, parseKoreanPrice } from "@/domain/format";
 import { todayKST } from "@/domain/dates";
 import type { AreaType, DealKind } from "@/domain/types";
 import { manualListingProvider, useManualListings } from "@/providers/listings/manual";
-import { naverLandSearchUrl } from "@/providers/listings/types";
+import { cleanComplexName, naverLandSearchUrl } from "@/providers/listings/types";
 import { summarizeListings, type ListingStats } from "@/domain/listing-paste";
 import { FLOOR_BAND_LABEL } from "@/domain/metrics/floor";
 import { PasteImport } from "./PasteImport";
@@ -16,6 +16,8 @@ export function ListingPanel({
   complexId,
   complexName,
   regionHint,
+  altName,
+  roadAddress,
   areas,
   areaKey,
   maxFloor,
@@ -23,6 +25,10 @@ export function ListingPanel({
   complexId: string;
   complexName: string;
   regionHint: string;
+  /** 공동주택 단지정보(K-apt)의 공식 단지명 — 네이버 단지명과 더 비슷한 경우가 많음 */
+  altName?: string;
+  /** 도로명주소 (시군구 + 도로명 + 건물번호) */
+  roadAddress?: string;
   areas: AreaType[];
   areaKey?: number;
   /** 거래에서 관측된 단지 최고층 (층 → 저·중·고 구분용) */
@@ -86,14 +92,7 @@ export function ListingPanel({
             "입력된 매매 호가가 없습니다."
           )}
         </p>
-        <a
-          href={naverLandSearchUrl(complexName.replace(/^\[예시\]\s*/, ""), regionHint)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rounded-lg bg-[#03c75a] px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95"
-        >
-          네이버부동산에서 매물 보기 ↗
-        </a>
+        <NaverLinks complexName={complexName} altName={altName} regionHint={regionHint} roadAddress={roadAddress} />
       </div>
 
       {visible.length >= 2 && <Summary summary={summary} />}
@@ -205,6 +204,36 @@ function Summary({ summary }: { summary: ReturnType<typeof summarizeListings> })
         <p className="text-xs text-slate-600">
           층별 매매 호가 중간값:{" "}
           {summary.tradeByFloor.map((f) => `${f.label} ${formatManwon(f.stats.median)}(${f.stats.count})`).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 네이버부동산 검색 링크: 공식 단지명 → 실거래 단지명 → 도로명주소 순으로 (이름 표기가 서로 달라서) */
+function NaverLinks({ complexName, altName, regionHint, roadAddress }: { complexName: string; altName?: string; regionHint: string; roadAddress?: string }) {
+  const names = [...new Set([altName, complexName].filter((n): n is string => !!n).map(cleanComplexName))];
+  const links = [
+    ...names.map((n) => ({ label: n, href: naverLandSearchUrl(n, regionHint) })),
+    ...(roadAddress ? [{ label: roadAddress, href: `https://m.land.naver.com/search/result/${encodeURIComponent(`${regionHint} ${roadAddress}`)}` }] : []),
+  ];
+  const [first, ...rest] = links;
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <a href={first.href} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#03c75a] px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95">
+        네이버부동산에서 매물 보기 ↗
+      </a>
+      {rest.length > 0 && (
+        <p className="text-[11px] text-slate-500">
+          안 나오면:{" "}
+          {rest.map((l, i) => (
+            <span key={l.href}>
+              {i > 0 && " · "}
+              <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
+                {l.label}
+              </a>
+            </span>
+          ))}
         </p>
       )}
     </div>

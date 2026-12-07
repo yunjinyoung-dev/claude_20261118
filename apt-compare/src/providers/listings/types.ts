@@ -18,9 +18,20 @@ export interface ListingProvider {
   remove?(id: string): Promise<void>;
 }
 
+/**
+ * 네이버부동산 검색어용 단지명 정리.
+ * 국토부 실거래 표기의 지번 꼬리표 "(875번지)", "(1278-0)"와 끝의 "아파트"는 네이버 단지명에 없어서 뺀다.
+ */
+export function cleanComplexName(name: string): string {
+  return name
+    .replace(/^\[예시\]\s*/, "")
+    .replace(/\(\s*\d+(?:-\d+)?\s*(?:번지)?\s*\)/g, "")
+    .replace(/\s*아파트$/, "")
+    .trim();
+}
+
 /** 외부 확인용 링크 (크롤링이 아니라 사용자가 직접 열어보는 검색 링크) */
 export function naverLandSearchUrl(complexName: string, regionHint?: string): string {
-  const q = [regionHint, complexName].filter(Boolean).join(" ");
-  // 모바일·PC 모두 열리는 네이버부동산 검색 결과 주소 (2단계에서 실제 동작 재확인)
+  const q = [regionHint, cleanComplexName(complexName)].filter(Boolean).join(" ");
   return `https://m.land.naver.com/search/result/${encodeURIComponent(q)}`;
 }

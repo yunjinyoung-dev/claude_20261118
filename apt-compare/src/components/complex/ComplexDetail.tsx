@@ -254,6 +254,8 @@ export function ComplexDetail({ id }: { id: string }) {
           complexId={complex.id}
           complexName={complex.name}
           regionHint={complex.region.sigungu}
+          altName={data!.info?.status === "ok" ? data!.info.kaptName : undefined}
+          roadAddress={complex.roadAddress}
           areas={complex.areas}
           areaKey={areaKey}
           maxFloor={Math.max(0, ...data!.trades.map((t) => t.floor)) || undefined}
