@@ -4,7 +4,9 @@ import { formatManwon, parseKoreanPrice } from "@/domain/format";
 import { todayKST } from "@/domain/dates";
 import type { AreaType, DealKind } from "@/domain/types";
 import { manualListingProvider, useManualListings } from "@/providers/listings/manual";
-import { cleanComplexName, naverLandSearchUrl } from "@/providers/listings/types";
+import { cleanComplexName } from "@/providers/listings/types";
+import { naverComplexUrl, naverSearchUrl, parseNaverComplexNo } from "@/domain/naver-link";
+import { useNaverLink } from "@/store/naver-links";
 import { summarizeListings, type ListingStats } from "@/domain/listing-paste";
 import { FLOOR_BAND_LABEL } from "@/domain/metrics/floor";
 import { PasteImport } from "./PasteImport";
@@ -92,7 +94,7 @@ export function ListingPanel({
             "입력된 매매 호가가 없습니다."
           )}
         </p>
-        <NaverLinks complexName={complexName} altName={altName} regionHint={regionHint} roadAddress={roadAddress} />
+        <NaverLinks complexId={complexId} complexName={complexName} altName={altName} regionHint={regionHint} />
       </div>
 
       {visible.length >= 2 && <Summary summary={summary} />}
@@ -210,32 +212,82 @@ function Summary({ summary }: { summary: ReturnType<typeof summarizeListings> })
   );
 }
 
-/** 네이버부동산 검색 링크: 공식 단지명 → 실거래 단지명 → 도로명주소 순으로 (이름 표기가 서로 달라서) */
-function NaverLinks({ complexName, altName, regionHint, roadAddress }: { complexName: string; altName?: string; regionHint: string; roadAddress?: string }) {
-  const names = [...new Set([altName, complexName].filter((n): n is string => !!n).map(cleanComplexName))];
-  const links = [
-    ...names.map((n) => ({ label: n, href: naverLandSearchUrl(n, regionHint) })),
-    ...(roadAddress ? [{ label: roadAddress, href: `https://m.land.naver.com/search/result/${encodeURIComponent(`${regionHint} ${roadAddress}`)}` }] : []),
-  ];
-  const [first, ...rest] = links;
+/**
+ * 네이버부동산 연결.
+ * 네이버 단지번호는 공공데이터에 없어서, 처음엔 네이버 검색으로 단지를 찾게 하고
+ * 사용자가 단지 화면 주소를 한 번 붙여넣으면 번호를 저장해 다음부터 바로 연다.
+ */
+function NaverLinks({ complexId, complexName, altName, regionHint }: { complexId: string; complexName: string; altName?: string; regionHint: string }) {
+  const [link, setLink] = useNaverLink(complexId);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const searchName = cleanComplexName(altName ?? complexName);
+
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    const no = parseNaverComplexNo(text);
+    if (!no) return setErr("네이버부동산 단지 화면 주소가 아니에요. 주소창의 주소를 통째로 복사해 주세요.");
+    setLink({ complexNo: no, url: text.trim(), savedAt: new Date().toISOString() });
+    setText("");
+    setErr(null);
+    setEditing(false);
+  };
+
   return (
-    <div className="flex flex-col items-end gap-1">
-      <a href={first.href} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#03c75a] px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95">
-        네이버부동산에서 매물 보기 ↗
-      </a>
-      {rest.length > 0 && (
+    <div className="w-full space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {link ? (
+          <>
+            <a href={naverComplexUrl(link.complexNo, "article")} target="_blank" rel="noopener noreferrer" className={naverBtn}>
+              네이버부동산 매물 보기 ↗
+            </a>
+            <a href={naverComplexUrl(link.complexNo, "transaction")} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
+              실거래
+            </a>
+            <a href={link.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
+              저장한 주소
+            </a>
+            <button onClick={() => setEditing((v) => !v)} className="text-xs text-slate-500 underline">
+              변경
+            </button>
+          </>
+        ) : (
+          <>
+            <a href={naverSearchUrl(`${regionHint} ${searchName}`)} target="_blank" rel="noopener noreferrer" className={naverBtn}>
+              네이버에서 단지 찾기 ↗
+            </a>
+            <button onClick={() => setEditing((v) => !v)} className="text-xs text-blue-600 underline">
+              단지 주소 등록
+            </button>
+          </>
+        )}
+      </div>
+      {!link && !editing && (
         <p className="text-[11px] text-slate-500">
-          안 나오면:{" "}
-          {rest.map((l, i) => (
-            <span key={l.href}>
-              {i > 0 && " · "}
-              <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
-                {l.label}
-              </a>
-            </span>
-          ))}
+          검색 결과에서 &lsquo;{searchName}&rsquo; 네이버부동산 단지 화면을 연 뒤, 주소창 주소를 복사해 &lsquo;단지 주소 등록&rsquo;에 붙여넣으면 다음부터 매물 화면이 바로 열려요.
         </p>
       )}
+      {editing && (
+        <form onSubmit={save} className="flex gap-2">
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="https://fin.land.naver.com/map?layer=… 붙여넣기"
+            aria-label="네이버부동산 단지 주소"
+            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+          />
+          <button className="shrink-0 rounded-md bg-slate-900 px-3 text-xs font-semibold text-white">저장</button>
+          {link && (
+            <button type="button" onClick={() => { setLink(undefined); setEditing(false); }} className="shrink-0 rounded-md px-2 text-xs text-rose-600 ring-1 ring-rose-200">
+              삭제
+            </button>
+          )}
+        </form>
+      )}
+      {err && <p className="text-xs text-rose-600">{err}</p>}
     </div>
   );
 }
+
+const naverBtn = "rounded-lg bg-[#03c75a] px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95";

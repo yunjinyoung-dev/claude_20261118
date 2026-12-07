@@ -60,7 +60,7 @@ export function PasteImport({ complexId, areas, onDone }: { complexId: string; a
   return (
     <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
       <ol className="list-decimal space-y-0.5 pl-5 text-xs text-slate-600">
-        <li>위 &lsquo;네이버부동산에서 매물 보기&rsquo;로 매물 목록을 엽니다.</li>
+        <li>위 초록 버튼으로 네이버부동산 단지의 매물 목록을 엽니다.</li>
         <li>목록 화면에서 전체 선택 → 복사 (모바일: 길게 눌러 전체 선택).</li>
         <li>아래 칸에 붙여넣으면 가격·평형·층을 골라 정리해요.</li>
       </ol>
