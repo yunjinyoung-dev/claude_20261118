@@ -187,6 +187,8 @@ export function buildDigest(
   for (const c of ["realestate", "rate_loan", "policy", "subscription"] as NewsCategory[]) {
     for (const a of rest.filter((x) => x.categories.includes(c)).slice(0, 30)) pick.add(a.id);
   }
+  // 정부 보도자료(RSS)는 건수가 적고 며칠 묵은 경우가 많아 최신 기사에 밀리지 않게 항상 포함
+  for (const a of rest) if (a.provider.startsWith("rss:")) pick.add(a.id);
   const articles = [...interestFirst, ...rest.filter((a) => pick.has(a.id))];
   const sourceCounts: Record<string, number> = {};
   for (const a of all) {
