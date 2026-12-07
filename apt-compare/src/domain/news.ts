@@ -1,6 +1,6 @@
 import { CATEGORY_TITLE_RULES, NEWS_KEYWORDS } from "@/providers/news/keywords";
 import { todayKST } from "./dates";
-import type { NewsArticle, NewsCategory, NewsDigest } from "./types";
+import { NEWS_CATEGORIES, type NewsArticle, type NewsCategory, type NewsDigest } from "./types";
 
 /* ───────────── 정리 ───────────── */
 
@@ -170,7 +170,7 @@ export function buildDigest(
   const today = todayKST(now);
   const yesterday = todayKST(new Date(now.getTime() - 86400_000));
   const todays = all.filter((a) => kstDateOf(a.publishedAt) === today);
-  const categoryCounts = { all: todays.length, realestate: 0, rate_loan: 0, policy: 0, subscription: 0 };
+  const categoryCounts = { all: todays.length, ...Object.fromEntries(NEWS_CATEGORIES.map((c) => [c, 0])) } as Record<NewsCategory | "all", number>;
   for (const a of todays) for (const c of a.categories) categoryCounts[c]++;
 
   const withInterest = (a: NewsArticle): NewsArticle => {
@@ -184,7 +184,7 @@ export function buildDigest(
   const rest = pool.filter((a) => !ids.has(a.id));
   // 탭마다 기사가 충분하도록: 전체 최신 limit건 + 카테고리별 최신 30건 (최신순 유지)
   const pick = new Set(rest.slice(0, limit).map((a) => a.id));
-  for (const c of ["realestate", "rate_loan", "policy", "subscription"] as NewsCategory[]) {
+  for (const c of NEWS_CATEGORIES) {
     for (const a of rest.filter((x) => x.categories.includes(c)).slice(0, 30)) pick.add(a.id);
   }
   // 정부 보도자료(RSS)는 건수가 적고 며칠 묵은 경우가 많아 최신 기사에 밀리지 않게 항상 포함

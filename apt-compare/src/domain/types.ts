@@ -118,7 +118,8 @@ export interface Listing {
 
 /* ───────────── 뉴스 ───────────── */
 
-export type NewsCategory = "realestate" | "rate_loan" | "policy" | "subscription";
+export const NEWS_CATEGORIES = ["realestate", "rate_loan", "policy", "subscription", "global", "finance"] as const;
+export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
 
 export interface NewsArticle {
   /** 정규화된 원문 URL 해시 — 중복 제거 키 */

@@ -69,3 +69,13 @@ describe("키워드·관심지역·다이제스트", () => {
     expect(buildDigest(all, { fetchedAt: "", warnings: [] }, { word: "거래", now }).articles.length).toBe(1);
   });
 });
+
+describe("해외경제·금융기관 분류", () => {
+  it("제목 단어로 분류", async () => {
+    const { categorize } = await import("./news");
+    expect(categorize("美 연준, 기준금리 동결…환율 1,400원대", [])).toEqual(expect.arrayContaining(["global", "rate_loan"]));
+    expect(categorize("KB금융지주 3분기 순이익…증권·보험 계열사 선방", [])).toContain("finance");
+    expect(categorize("[카드뉴스] 코레일+, 이렇게 달라집니다", [])).not.toContain("finance");
+    expect(categorize("아무 제목", ["카드사"])).toEqual(["finance"]);
+  });
+});
