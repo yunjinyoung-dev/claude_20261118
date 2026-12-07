@@ -11,9 +11,9 @@ export default function Home() {
   const s = configStatus();
   return (
     <main className="space-y-6">
-      <header className="space-y-3">
+      <header className="space-y-3 pr-24">
         <h1 className="text-xl font-bold">
-          아파트 비교 <span className="text-sm font-normal text-slate-500">실거래가로 보는 우리 동네</span>
+          아파트 비교 <span className="text-sm font-normal whitespace-nowrap text-slate-500">실거래가로 보는 우리 동네</span>
         </h1>
       </header>
       <QuickCompare />

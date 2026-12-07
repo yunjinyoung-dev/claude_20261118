@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --up: #e11d48;   /* 상승 = 빨강 (국내 관례) */
   --down: #2563eb; /* 하락 = 파랑 */
@@ -9,3 +11,100 @@ body {
   font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+/* ───────────── 나이트 모드 ─────────────
+ * html.dark 일 때 화면에서 쓰는 라이트 색 유틸리티를 어두운 색으로 바꾼다.
+ * (컴포넌트마다 dark: 클래스를 붙이지 않고 한곳에서 관리, 레이어 밖 규칙이라 유틸리티보다 우선)
+ */
+.dark {
+  color-scheme: dark;
+  --up: #fb7185;
+  --down: #60a5fa;
+}
+.dark body { background-color: #0b1120; color: #e6eaf0; }
+.dark body.bg-slate-50 { background-color: #0b1120; }
+.dark input::placeholder, .dark textarea::placeholder { color: #6c788a; }
+/* Recharts */
+.dark .recharts-cartesian-grid line, .dark [class*="recharts-polar-grid"] :is(line, polygon, path) { stroke: #36445b; }
+.dark .recharts-cartesian-axis-line { stroke: #36445b; }
+.dark .recharts-text, .dark .recharts-cartesian-axis-tick-value { fill: #8b96a7; }
+.dark .recharts-legend-item-text { color: #c2cad6 !important; }
+.dark .bg-white { background-color: #141c2b; }
+.dark .bg-white\/95 { background-color: rgb(20 28 43 / .95); }
+.dark .bg-slate-50 { background-color: #1a2436; }
+.dark .bg-slate-100 { background-color: #222d42; }
+.dark .bg-slate-200 { background-color: #2b384f; }
+.dark .bg-slate-300 { background-color: #3a4861; }
+.dark .bg-slate-700 { background-color: #55657e; }
+.dark .bg-slate-800 { background-color: #334155; }
+.dark .bg-slate-900 { background-color: #475569; }
+.dark .bg-slate-900\/95 { background-color: rgb(71 85 105 / .95); }
+.dark .bg-blue-50 { background-color: rgb(37 99 235 / .16); }
+.dark .bg-blue-100 { background-color: rgb(37 99 235 / .28); }
+.dark .bg-amber-50 { background-color: rgb(245 158 11 / .13); }
+.dark .bg-rose-50 { background-color: rgb(225 29 72 / .14); }
+.dark .bg-red-50 { background-color: rgb(225 29 72 / .14); }
+.dark .bg-rose-100 { background-color: rgb(225 29 72 / .24); }
+.dark .text-slate-900 { color: #e6eaf0; }
+.dark .text-slate-800 { color: #d5dbe4; }
+.dark .text-slate-700 { color: #c2cad6; }
+.dark .text-slate-600 { color: #a6b0bf; }
+.dark .text-slate-500 { color: #8b96a7; }
+.dark .text-slate-400 { color: #6c788a; }
+.dark .text-slate-300 { color: #4d596b; }
+.dark .text-blue-900 { color: #bfdbfe; }
+.dark .text-blue-800 { color: #bfdbfe; }
+.dark .text-blue-700 { color: #93c5fd; }
+.dark .text-blue-600 { color: #7cb4fb; }
+.dark .text-amber-900 { color: #fcd34d; }
+.dark .text-amber-800 { color: #fcd34d; }
+.dark .text-amber-700 { color: #fbbf24; }
+.dark .text-rose-800 { color: #fda4af; }
+.dark .text-rose-700 { color: #fda4af; }
+.dark .text-rose-600 { color: #fb7185; }
+.dark .border-slate-100 { border-color: #222d42; }
+.dark .ring-slate-100 { --tw-ring-color: #222d42; }
+.dark .divide-slate-100 > :not(:last-child) { border-color: #222d42; }
+.dark .border-slate-200 { border-color: #283449; }
+.dark .ring-slate-200 { --tw-ring-color: #283449; }
+.dark .divide-slate-200 > :not(:last-child) { border-color: #283449; }
+.dark .border-slate-300 { border-color: #36445b; }
+.dark .ring-slate-300 { --tw-ring-color: #36445b; }
+.dark .divide-slate-300 > :not(:last-child) { border-color: #36445b; }
+.dark .border-slate-400 { border-color: #4f5e76; }
+.dark .ring-slate-400 { --tw-ring-color: #4f5e76; }
+.dark .divide-slate-400 > :not(:last-child) { border-color: #4f5e76; }
+.dark .border-slate-900 { border-color: #94a3b8; }
+.dark .ring-slate-900 { --tw-ring-color: #94a3b8; }
+.dark .divide-slate-900 > :not(:last-child) { border-color: #94a3b8; }
+.dark .border-blue-100 { border-color: rgb(59 130 246 / .35); }
+.dark .ring-blue-100 { --tw-ring-color: rgb(59 130 246 / .35); }
+.dark .divide-blue-100 > :not(:last-child) { border-color: rgb(59 130 246 / .35); }
+.dark .border-blue-200 { border-color: rgb(59 130 246 / .4); }
+.dark .ring-blue-200 { --tw-ring-color: rgb(59 130 246 / .4); }
+.dark .divide-blue-200 > :not(:last-child) { border-color: rgb(59 130 246 / .4); }
+.dark .border-amber-200 { border-color: rgb(245 158 11 / .38); }
+.dark .ring-amber-200 { --tw-ring-color: rgb(245 158 11 / .38); }
+.dark .divide-amber-200 > :not(:last-child) { border-color: rgb(245 158 11 / .38); }
+.dark .border-rose-200 { border-color: rgb(225 29 72 / .4); }
+.dark .ring-rose-200 { --tw-ring-color: rgb(225 29 72 / .4); }
+.dark .divide-rose-200 > :not(:last-child) { border-color: rgb(225 29 72 / .4); }
+.dark .border-red-200 { border-color: rgb(225 29 72 / .4); }
+.dark .ring-red-200 { --tw-ring-color: rgb(225 29 72 / .4); }
+.dark .divide-red-200 > :not(:last-child) { border-color: rgb(225 29 72 / .4); }
+.dark .hover\:bg-slate-50:hover { background-color: #1a2436; }
+.dark .hover\:bg-slate-100:hover { background-color: #222d42; }
+.dark .hover\:bg-slate-200:hover { background-color: #2b384f; }
+.dark .hover\:bg-slate-300:hover { background-color: #3a4861; }
+.dark .hover\:bg-slate-700:hover { background-color: #55657e; }
+.dark .hover\:bg-blue-50:hover { background-color: rgb(37 99 235 / .16); }
+.dark .hover\:bg-blue-100:hover { background-color: rgb(37 99 235 / .28); }
+.dark .hover\:bg-rose-100:hover { background-color: rgb(225 29 72 / .24); }
+.dark .hover\:text-slate-600:hover { color: #a6b0bf; }
+.dark .hover\:text-slate-700:hover { color: #c2cad6; }
+.dark .hover\:text-slate-800:hover { color: #d5dbe4; }
+.dark .hover\:text-blue-600:hover { color: #7cb4fb; }
+.dark .hover\:text-blue-700:hover { color: #93c5fd; }
+.dark .hover\:text-rose-600:hover { color: #fb7185; }
+.dark .hover\:ring-slate-400:hover { --tw-ring-color: #4f5e76; }
+.dark .focus\:ring-blue-100:focus { --tw-ring-color: rgb(59 130 246 / .35); }
