@@ -38,9 +38,12 @@ export const CATEGORY_TITLE_RULES: Record<NewsCategory, string[]> = {
   semiconductor: ["반도체", "삼성전자", "SK하이닉스", "하이닉스", "HBM", "D램", "낸드", "파운드리", "TSMC", "마이크론", "메모리"],
   tesla: ["테슬라", "Tesla", "머스크", "로보택시", "사이버트럭"],
   nvidia: ["엔비디아", "NVIDIA", "Nvidia", "젠슨 황", "젠슨황", "블랙웰"],
-  aerospace: ["우주", "항공우주", "스페이스X", "스페이스엑스", "누리호", "발사체", "인공위성", "위성", "한화에어로스페이스", "KAI", "한국항공우주", "UAM", "도심항공"],
+  aerospace: ["우주", "항공우주", "스페이스X", "스페이스엑스", "누리호", "발사체", "인공위성", "위성", "한화에어로스페이스", "한국항공우주", "UAM", "도심항공"],
   finance: ["은행", "보험", "증권", "자산운용", "운용사", "카드사", "신용카드", "금융지주", "저축은행", "캐피탈", "금감원", "금융위", "인터넷은행", "핀테크"],
 };
+
+/** 관심 테마는 구글 검색 결과가 본문 언급만으로도 섞이므로 제목에 단어가 있을 때만 분류 */
+export const TITLE_ONLY_CATEGORIES = new Set<NewsCategory>(["semiconductor", "tesla", "nvidia", "aerospace"]);
 
 /** 분류 탭 위에 따로 보이는 관심 테마 */
 export const NEWS_TOPICS: { key: NewsCategory; label: string }[] = [

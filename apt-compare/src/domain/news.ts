@@ -1,4 +1,4 @@
-import { CATEGORY_TITLE_RULES, NEWS_KEYWORDS } from "@/providers/news/keywords";
+import { CATEGORY_TITLE_RULES, NEWS_KEYWORDS, TITLE_ONLY_CATEGORIES } from "@/providers/news/keywords";
 import { todayKST } from "./dates";
 import { NEWS_CATEGORIES, type NewsArticle, type NewsCategory, type NewsDigest } from "./types";
 
@@ -62,7 +62,7 @@ const KEYWORD_CATEGORIES = new Map(NEWS_KEYWORDS.map((k) => [k.keyword, k.catego
 /** 수집 검색어의 기본 카테고리 + 제목 단어 규칙 */
 export function categorize(title: string, matchedKeywords: string[]): NewsCategory[] {
   const set = new Set<NewsCategory>();
-  for (const k of matchedKeywords) for (const c of KEYWORD_CATEGORIES.get(k) ?? []) set.add(c);
+  for (const k of matchedKeywords) for (const c of KEYWORD_CATEGORIES.get(k) ?? []) if (!TITLE_ONLY_CATEGORIES.has(c)) set.add(c);
   for (const [cat, words] of Object.entries(CATEGORY_TITLE_RULES) as [NewsCategory, string[]][]) {
     if (words.some((w) => title.includes(w))) set.add(cat);
   }

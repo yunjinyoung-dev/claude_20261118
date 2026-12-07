@@ -77,6 +77,9 @@ describe("해외경제·금융기관 분류", () => {
     expect(categorize("KB금융지주 3분기 순이익…증권·보험 계열사 선방", [])).toContain("finance");
     expect(categorize("[카드뉴스] 코레일+, 이렇게 달라집니다", [])).not.toContain("finance");
     expect(categorize("아무 제목", ["카드사"])).toEqual(["finance"]);
+    // 테마는 검색어로 들어와도 제목에 없으면 제외
+    expect(categorize("KAIST, 레이저 연구 성과", ["우주항공"])).toEqual([]);
+    expect(categorize("누리호 5차 발사 성공", ["우주항공"])).toEqual(["aerospace"]);
   });
 });
 
