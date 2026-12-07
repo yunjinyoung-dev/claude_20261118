@@ -7,6 +7,7 @@ import type { Region } from "@/domain/types";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState, Notice } from "@/components/ui/States";
 import { SampleBanner } from "@/components/ui/SampleBanner";
+import { SEARCH_INPUT_ID } from "@/components/home/QuickCompare";
 import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 
 type State =
@@ -53,6 +54,7 @@ export function ComplexSearch() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="단지명·주소 (예: 헬리오시티, 서초 래미안, 방화대로45길 32)"
+          id={SEARCH_INPUT_ID}
           aria-label="단지 검색"
           className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
         />

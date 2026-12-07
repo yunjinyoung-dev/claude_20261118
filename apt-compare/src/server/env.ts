@@ -21,5 +21,7 @@ export function configStatus() {
     naverNews:
       Boolean(serverEnv.naverHubKeyId() && serverEnv.naverHubKey()) ||
       Boolean(serverEnv.naverClientId() && serverEnv.naverClientSecret()),
+    /** 무료 RSS(구글 뉴스·국토부)는 키 없이 동작 */
+    news: process.env.NEWS_FREE_SOURCES !== "0" && process.env.USE_SAMPLE_DATA !== "1",
   };
 }

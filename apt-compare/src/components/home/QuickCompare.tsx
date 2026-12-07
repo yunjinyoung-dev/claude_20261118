@@ -1,0 +1,201 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { latestTrade, yearOverYear } from "@/domain/aggregate";
+import { COMMON_AREAS, nearestArea, serializeEntries } from "@/domain/compare";
+import { formatManwon } from "@/domain/format";
+import { pyeongPriceMedian } from "@/domain/metrics/insights";
+import { colorOf } from "@/domain/palette";
+import { COMPARE_LIMIT } from "@/domain/types";
+import { useAllComplexMeta } from "@/store/complex-meta";
+import { addToBasket, useCompareBasket, type BasketItem } from "@/store/compare";
+import { useRecentComplexes } from "@/store/recent";
+import { Delta } from "@/components/ui/Delta";
+import { toast } from "@/components/ui/Toast";
+import { useComplexDetails, type DetailState } from "@/components/compare/useComplexDetails";
+
+export const SEARCH_INPUT_ID = "complex-search-input";
+
+interface Row {
+  item: BasketItem;
+  state: DetailState | undefined;
+  areaKey?: number;
+  latest?: { price: number; date: string; floor?: number };
+  recent3?: number;
+  pyeong: number | null;
+  yoy: number | null;
+  age: number | null;
+  households: number | null;
+}
+
+/** 홈 상단: 비교함에 담긴 단지를 같은 평형 기준으로 바로 비교 */
+export function QuickCompare() {
+  const { items, remove, clear } = useCompareBasket();
+  const [recent] = useRecentComplexes();
+  const meta = useAllComplexMeta();
+  const [area, setArea] = useState(85);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  const ids = useMemo(() => items.map((i) => i.id), [items]);
+  const { states, retry } = useComplexDetails(mounted ? ids : [], 3);
+
+  const rows: Row[] = items.map((item) => {
+    const state = states[item.id];
+    if (state?.status !== "ok") return { item, state, pyeong: null, yoy: null, age: null, households: null };
+    const d = state.data;
+    const current = d.months[d.months.length - 1];
+    const a = d.complex.areas.find((x) => x.key === item.areaKey) ?? nearestArea(d.complex.areas, area);
+    const t = latestTrade(d.trades, a?.key);
+    const yoy = yearOverYear(d.trades, a?.key, current);
+    return {
+      item,
+      state,
+      areaKey: a?.key,
+      latest: t && { price: t.price, date: t.date, floor: t.floor },
+      recent3: yoy?.recent,
+      pyeong: pyeongPriceMedian(d.trades, a?.key, current),
+      yoy: yoy?.ratio ?? null,
+      age: d.complex.buildYear ? new Date().getFullYear() - d.complex.buildYear : null,
+      households: meta[item.id]?.households ?? d.complex.households ?? null,
+    };
+  });
+
+  // 2곳 이상일 때 항목별 1위 표시
+  const best = (pick: (r: Row) => number | null, dir: "min" | "max") => {
+    const vals = rows.map((r) => [r.item.id, pick(r)] as const).filter((x): x is readonly [string, number] => x[1] != null);
+    if (vals.length < 2) return undefined;
+    return vals.reduce((b, x) => ((dir === "min" ? x[1] < b[1] : x[1] > b[1]) ? x : b))[0];
+  };
+  const bestPyeong = best((r) => r.pyeong, "min");
+  const bestYoy = best((r) => r.yoy, "max");
+  const newest = best((r) => r.age, "min");
+
+  const addable = recent.filter((r) => !items.some((i) => i.id === r.id)).slice(0, 6);
+  const focusSearch = () => {
+    const el = document.getElementById(SEARCH_INPUT_ID) as HTMLInputElement | null;
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    el?.focus();
+  };
+  const addRecent = (r: (typeof recent)[number]) => {
+    const res = addToBasket({ id: r.id, name: r.name, regionLabel: r.regionLabel, umdNm: r.umdNm });
+    if (res === "full") toast(`비교는 최대 ${COMPARE_LIMIT}개까지예요. 하나를 빼고 담아 주세요.`);
+  };
+  const compareHref = `/compare?c=${encodeURIComponent(serializeEntries(items))}&area=${area}`;
+
+  if (!mounted) return <section className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />;
+
+  return (
+    <section aria-labelledby="qc-title" className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="qc-title" className="text-lg font-bold">
+          단지 비교 <span className="text-sm font-normal text-slate-500">{items.length}/{COMPARE_LIMIT}</span>
+        </h2>
+        <div className="flex gap-1 text-xs" role="radiogroup" aria-label="비교 평형">
+          {COMMON_AREAS.map((a) => (
+            <button
+              key={a.key}
+              role="radio"
+              aria-checked={area === a.key}
+              onClick={() => setArea(a.key)}
+              className={`rounded-full px-2.5 py-1 ring-1 ${area === a.key ? "bg-blue-600 text-white ring-blue-600" : "bg-white ring-slate-300 hover:bg-slate-100"}`}
+            >
+              {a.label.split(" ")[0]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ul className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
+        {rows.map((r) => (
+          <li key={r.item.id} className="relative w-52 shrink-0 snap-start rounded-xl bg-slate-50 p-3 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
+            <button onClick={() => remove(r.item.id)} aria-label={`${r.item.name ?? r.item.id} 빼기`} className="absolute top-1.5 right-1.5 rounded px-1 text-slate-300 hover:bg-slate-200 hover:text-slate-600">
+              ✕
+            </button>
+            <Link href={`/complex/${encodeURIComponent(r.item.id)}`} className="block pr-5 hover:underline">
+              <p className="truncate font-semibold">{r.state?.status === "ok" ? r.state.data.complex.name : (r.item.name ?? r.item.id)}</p>
+            </Link>
+            <p className="truncate text-xs text-slate-500">
+              {r.item.regionLabel} {r.item.umdNm}
+              {r.areaKey ? ` · ${r.areaKey}㎡` : ""}
+            </p>
+            {!r.state || r.state.status === "loading" ? (
+              <div className="mt-2 space-y-1.5">
+                <div className="h-6 animate-pulse rounded bg-slate-200" />
+                <div className="h-12 animate-pulse rounded bg-slate-200" />
+              </div>
+            ) : r.state.status === "error" ? (
+              <div className="mt-2 text-xs text-rose-700">
+                {r.state.message}{" "}
+                <button onClick={retry} className="underline">
+                  다시 시도
+                </button>
+              </div>
+            ) : (
+              <>
+                <p className="mt-2 text-xl font-bold">{r.latest ? formatManwon(r.latest.price) : "거래 없음"}</p>
+                <p className="text-[11px] text-slate-500">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
+                <dl className="mt-2 space-y-1 text-xs">
+                  <Metric label="3개월 중간값" value={r.recent3 != null ? formatManwon(r.recent3) : "–"} />
+                  <Metric label="평당가" value={r.pyeong != null ? formatManwon(r.pyeong) : "–"} badge={bestPyeong === r.item.id ? "최저" : undefined} />
+                  <Metric label="1년 전 대비" value={r.yoy != null ? <Delta ratio={r.yoy} /> : "–"} badge={bestYoy === r.item.id ? "최고" : undefined} />
+                  <Metric label="연식" value={r.age != null ? `${r.age}년차` : "–"} badge={newest === r.item.id ? "가장 새것" : undefined} />
+                  <Metric label="세대수" value={r.households ? `${r.households.toLocaleString()}세대` : "–"} />
+                </dl>
+              </>
+            )}
+          </li>
+        ))}
+        {items.length < COMPARE_LIMIT && (
+          <li className="w-52 shrink-0 snap-start sm:w-auto">
+            <button
+              onClick={focusSearch}
+              className="flex h-full min-h-32 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-3 text-sm text-slate-500 hover:border-blue-400 hover:text-blue-600"
+            >
+              <span className="text-2xl leading-none">＋</span>
+              {items.length === 0 ? "비교할 단지 담기" : items.length === 1 ? "하나 더 담으면 나란히 비교돼요" : "단지 추가"}
+            </button>
+          </li>
+        )}
+      </ul>
+
+      {addable.length > 0 && items.length < COMPARE_LIMIT && (
+        <div className="flex items-center gap-2 overflow-x-auto text-xs">
+          <span className="shrink-0 text-slate-500">최근 본 단지</span>
+          {addable.map((r) => (
+            <button key={r.id} onClick={() => addRecent(r)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 hover:bg-blue-50 hover:text-blue-700">
+              + {r.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="flex items-center gap-2">
+          <Link
+            href={compareHref}
+            className={`flex-1 rounded-xl py-2.5 text-center font-semibold ${items.length >= 2 ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-slate-100 text-slate-500"}`}
+          >
+            차트·인사이트로 자세히 비교 →
+          </Link>
+          <button onClick={clear} className="shrink-0 px-2 text-xs text-slate-500 hover:text-slate-800">
+            비우기
+          </button>
+        </div>
+      )}
+      <p className="text-[11px] text-slate-400">단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월, 1년 전 대비는 최근 3개월 중간값 기준.</p>
+    </section>
+  );
+}
+
+function Metric({ label, value, badge }: { label: string; value: React.ReactNode; badge?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-1">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="flex items-center gap-1 font-medium">
+        {badge && <span className="rounded bg-blue-100 px-1 text-[10px] text-blue-700">{badge}</span>}
+        {value}
+      </dd>
+    </div>
+  );
+}

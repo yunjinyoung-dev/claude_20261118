@@ -7,13 +7,13 @@ import { colorOf } from "@/domain/palette";
 import { COMPARE_LIMIT } from "@/domain/types";
 import { useCompareBasket } from "@/store/compare";
 
-/** 화면 아래 고정 비교함 바 (비교 화면에서는 숨김) */
+/** 화면 아래 고정 비교함 바 (홈 상단 비교·비교 화면에서는 숨김) */
 export function CompareBar() {
   const { items, remove, clear } = useCompareBasket();
   const pathname = usePathname();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  if (!mounted || items.length === 0 || pathname.startsWith("/compare")) return null;
+  if (!mounted || items.length === 0 || pathname === "/" || pathname.startsWith("/compare")) return null;
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-2 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur">
