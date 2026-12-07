@@ -1,5 +1,6 @@
 import "server-only";
-import type { ComplexInfo } from "@/domain/api";
+import type { BuildingRatios, ComplexInfo } from "@/domain/api";
+import { jibunFromKaptAddr, splitJibun, toBuildingRatios, toComplexExtra } from "@/domain/complex-extra";
 import { addressHasJibun, matchKapt, rankKapt, type KaptListItem } from "@/domain/kapt-match";
 import type { Complex } from "@/domain/types";
 import { cached, createLimiter } from "@/server/cache";
@@ -14,7 +15,10 @@ import { parseResponse, type RawItem } from "@/providers/transactions/parse";
 const BASE = "https://apis.data.go.kr/1613000";
 const LIST_URL = `${BASE}/AptListService4/getSigunguAptList4`;
 const BASIS_URL = `${BASE}/AptBasisInfoServiceV5/getAphusBassInfoV5`;
-const limit = createLimiter(2);
+const DETAIL_URL = `${BASE}/AptBasisInfoServiceV5/getAphusDtlInfoV5`;
+// 국토교통부_건축HUB_건축물대장정보 서비스 (별도 활용신청 필요): 용적률·건폐율
+const LEDGER_BASE = `${BASE}/BldRgstHubService`;
+const limit = createLimiter(3);
 const DAY = 24 * 3600;
 
 class KaptError extends Error {
@@ -94,6 +98,34 @@ export class KaptComplexInfoProvider {
     return cached(`kapt:basis:${kaptCode}`, 30 * DAY, async () => (await this.get(BASIS_URL, { kaptCode }, 30 * DAY)).items[0] ?? {});
   }
 
+  private detail(kaptCode: string) {
+    return cached(`kapt:detail:${kaptCode}`, 30 * DAY, async () => (await this.get(DETAIL_URL, { kaptCode }, 30 * DAY)).items[0] ?? {});
+  }
+
+  private ledgerAuthFailedAt = 0;
+
+  /** 건축물대장 용적률·건폐율 (30일 캐시). 법정동코드 10자리 + 지번 */
+  async buildingRatios(bjdCode: string | undefined, jibun: string | undefined): Promise<BuildingRatios> {
+    const j = splitJibun(jibun);
+    if (!bjdCode || bjdCode.length !== 10 || !j) return { status: "not_found", message: "지번을 알 수 없어 건축물대장을 찾지 못했어요." };
+    if (Date.now() - this.ledgerAuthFailedAt < 10 * 60_000) return ledgerUnavailable;
+    const params = { sigunguCd: bjdCode.slice(0, 5), bjdongCd: bjdCode.slice(5), platGbCd: j.mountain ? "1" : "0", bun: j.bun, ji: j.ji, numOfRows: "100", pageNo: "1" };
+    try {
+      return await cached(`ledger:${bjdCode}:${j.bun}-${j.ji}`, 30 * DAY, async () => {
+        const recap = await this.get(`${LEDGER_BASE}/getBrRecapTitleInfo`, params, 30 * DAY);
+        const titles = recap.items.length ? { items: [] } : await this.get(`${LEDGER_BASE}/getBrTitleInfo`, params, 30 * DAY);
+        return toBuildingRatios(recap.items, titles.items);
+      });
+    } catch (e) {
+      if (e instanceof KaptError && e.code === "auth") {
+        this.ledgerAuthFailedAt = Date.now();
+        return ledgerUnavailable;
+      }
+      console.warn("[ledger]", (e as Error).message);
+      return { status: "error", message: "건축물대장을 불러오지 못했어요." };
+    }
+  }
+
   /** 실패해도 던지지 않고 상태로 돌려준다 (상세 화면은 그대로 보여야 하므로) */
   async lookup(complex: Pick<Complex, "name" | "umdNm" | "region" | "jibun">): Promise<ComplexInfo> {
     if (Date.now() - this.authFailedAt < 10 * 60_000) return unavailableAuth;
@@ -118,6 +150,15 @@ export class KaptComplexInfoProvider {
       const n = (s?: string) => (s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : undefined);
       const households = n(b.kaptdaCnt) ?? n(b.hoCnt);
       if (!households) return { status: "not_matched", message: "단지정보에 세대수가 없어요." };
+      // 부가정보: 상세정보·건축물대장은 실패해도 세대수는 보여준다
+      const [detail, building] = await Promise.all([
+        this.detail(m.item.kaptCode).catch((e: Error) => {
+          console.warn("[kapt] detail", e.message);
+          return undefined;
+        }),
+        this.buildingRatios(b.bjdCode ?? m.item.bjdCode, jibunFromKaptAddr(b.kaptAddr) ?? complex.jibun),
+      ]);
+      const extra = { ...toComplexExtra(b, detail, households), building };
       return {
         status: "ok",
         source: "kapt",
@@ -127,6 +168,7 @@ export class KaptComplexInfoProvider {
         dongCount: n(b.kaptDongCnt),
         useDate: b.kaptUsedate,
         matchScore: m.score,
+        extra,
       };
     } catch (e) {
       if (e instanceof KaptError && e.code === "auth") {
@@ -142,4 +184,9 @@ export class KaptComplexInfoProvider {
 const unavailableAuth: ComplexInfo = {
   status: "unavailable",
   message: "세대수 자동 조회는 공공데이터포털 「공동주택 단지 목록제공」·「공동주택 기본 정보제공」 서비스 활용신청 승인 후 동작합니다.",
+};
+
+const ledgerUnavailable: BuildingRatios = {
+  status: "unavailable",
+  message: "용적률·건폐율은 공공데이터포털 「국토교통부_건축HUB_건축물대장정보 서비스」 활용신청 승인 후 표시됩니다.",
 };

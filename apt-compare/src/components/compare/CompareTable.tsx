@@ -13,6 +13,7 @@ import { columnMetrics } from "./columnMetrics";
 import { ASKING_GAP_FORMULA, JEONSE_FORMULA, PEAK_FORMULA } from "@/domain/metrics/insights";
 import { formatPercent } from "@/domain/format";
 import { Delta } from "@/components/ui/Delta";
+import { extraOf, FAR_FORMULA, farLevel, PARKING_FORMULA } from "@/components/complex/ComplexFacts";
 
 export interface TableColumn {
   id: string;
@@ -105,6 +106,71 @@ export function CompareTable({
             입력하기
           </Link>
         ),
+    },
+    {
+      label: "용적률",
+      formula: FAR_FORMULA,
+      cell: (c) => {
+        const b = extraOf(c.state?.status === "ok" ? c.state.data.info : undefined)?.building;
+        if (b?.status !== "ok") return <span className="text-xs text-slate-400">{b?.status === "unavailable" ? "승인 대기" : "-"}</span>;
+        return (
+          <>
+            {b.far != null ? `${b.far}%` : "-"}
+            <div className="text-[11px] text-slate-500">
+              {farLevel(b.far) ?? ""}
+              {b.bcr != null ? ` · 건폐율 ${b.bcr}%` : ""}
+            </div>
+          </>
+        );
+      },
+    },
+    {
+      label: "세대당 주차",
+      formula: PARKING_FORMULA,
+      cell: (c) => {
+        const p = extraOf(c.state?.status === "ok" ? c.state.data.info : undefined)?.parking;
+        return p?.perHousehold != null ? (
+          <>
+            {p.perHousehold.toFixed(2)}대<div className="text-[11px] text-slate-500">총 {p.total.toLocaleString()}대</div>
+          </>
+        ) : (
+          "-"
+        );
+      },
+    },
+    {
+      label: "지하철",
+      cell: (c) => {
+        const s = extraOf(c.state?.status === "ok" ? c.state.data.info : undefined)?.subway;
+        return s ? (
+          <>
+            {[s.line, s.station && `${s.station}역`].filter(Boolean).join(" ")}
+            {s.walk && <div className="text-[11px] text-slate-500">도보 {s.walk}</div>}
+          </>
+        ) : (
+          "-"
+        );
+      },
+    },
+    {
+      label: "난방 · 복도",
+      cell: (c) => {
+        const e = extraOf(c.state?.status === "ok" ? c.state.data.info : undefined);
+        return e?.heating || e?.hallType ? [e.heating, e.hallType].filter(Boolean).join(" · ") : "-";
+      },
+    },
+    {
+      label: "최고층 · 동수",
+      cell: (c) => {
+        const info = c.state?.status === "ok" ? c.state.data.info : undefined;
+        const e = extraOf(info);
+        const dong = info?.status === "ok" ? info.dongCount : undefined;
+        return e?.topFloor || dong ? [e?.topFloor && `${e.topFloor}층`, dong && `${dong}개동`].filter(Boolean).join(" · ") : "-";
+      },
+    },
+    {
+      label: "시공사",
+      cell: (c) => <span className="text-xs">{extraOf(c.state?.status === "ok" ? c.state.data.info : undefined)?.builder ?? "-"}</span>,
     },
     {
       label: "호가 괴리율",

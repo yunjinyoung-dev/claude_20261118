@@ -42,6 +42,52 @@ export type ComplexSearchResponse =
   | { status: "not_found"; message: string };
 
 /** 공동주택 단지정보(K-apt)에서 가져온 세대수 등. 실패해도 상세 화면은 정상 */
+/** 건축물대장 용적률·건폐율 */
+export type BuildingRatios =
+  | {
+      status: "ok";
+      /** 용적률 % */
+      far?: number;
+      /** 건폐율 % */
+      bcr?: number;
+      /** 대지면적 ㎡ */
+      siteArea?: number;
+      /** 연면적 ㎡ */
+      totalArea?: number;
+      /** 주차 총 대수 (대장 기준) */
+      parking?: number;
+    }
+  | { status: "unavailable" | "not_found" | "error"; message: string };
+
+export interface ComplexExtra {
+  /** 분양/임대/혼합 */
+  saleType?: string;
+  /** 지역난방/개별난방/중앙난방 */
+  heating?: string;
+  /** 계단식/복도식/혼합식 */
+  hallType?: string;
+  builder?: string;
+  developer?: string;
+  topFloor?: number;
+  baseFloor?: number;
+  /** 연면적 ㎡ (K-apt) */
+  totalArea?: number;
+  /** 전용면적 구간별 세대수 */
+  areaMix?: { le60: number; le85: number; le135: number; gt135: number };
+  parking?: { total: number; ground?: number; underground?: number; perHousehold?: number };
+  elevators?: number;
+  cctv?: number;
+  evChargers?: number;
+  subway?: { line?: string; station?: string; walk?: string };
+  busWalk?: string;
+  structure?: string;
+  management?: string;
+  welfare?: string[];
+  convenience?: string;
+  education?: string;
+  building?: BuildingRatios;
+}
+
 export type ComplexInfo =
   | {
       status: "ok";
@@ -53,6 +99,8 @@ export type ComplexInfo =
       /** 사용승인일 YYYYMMDD */
       useDate?: string;
       matchScore: number;
+      /** 단지 부가정보 (K-apt 기본·상세정보 + 건축물대장) */
+      extra?: ComplexExtra;
     }
   | { status: "unavailable" | "not_matched" | "error"; message: string };
 

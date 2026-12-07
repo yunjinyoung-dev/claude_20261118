@@ -12,6 +12,7 @@ import { addToBasket, useCompareBasket, type BasketItem } from "@/store/compare"
 import { useRecentComplexes } from "@/store/recent";
 import { Delta } from "@/components/ui/Delta";
 import { toast } from "@/components/ui/Toast";
+import { extraOf } from "@/components/complex/ComplexFacts";
 import { useComplexDetails, type DetailState } from "@/components/compare/useComplexDetails";
 
 export const SEARCH_INPUT_ID = "complex-search-input";
@@ -26,6 +27,9 @@ interface Row {
   yoy: number | null;
   age: number | null;
   households: number | null;
+  far?: number;
+  parking?: number;
+  subway?: string;
 }
 
 /** 홈 상단: 비교함에 담긴 단지를 같은 평형 기준으로 바로 비교 */
@@ -48,6 +52,7 @@ export function QuickCompare() {
     const a = d.complex.areas.find((x) => x.key === item.areaKey) ?? nearestArea(d.complex.areas, area);
     const t = latestTrade(d.trades, a?.key);
     const yoy = yearOverYear(d.trades, a?.key, current);
+    const ex = extraOf(d.info);
     return {
       item,
       state,
@@ -58,6 +63,9 @@ export function QuickCompare() {
       yoy: yoy?.ratio ?? null,
       age: d.complex.buildYear ? new Date().getFullYear() - d.complex.buildYear : null,
       households: meta[item.id]?.households ?? d.complex.households ?? null,
+      far: ex?.building?.status === "ok" ? ex.building.far : undefined,
+      parking: ex?.parking?.perHousehold,
+      subway: ex?.subway?.station ? `${ex.subway.station}역${ex.subway.walk ? ` ${ex.subway.walk.replace("이내", "")}` : ""}` : undefined,
     };
   });
 
@@ -70,6 +78,8 @@ export function QuickCompare() {
   const bestPyeong = best((r) => r.pyeong, "min");
   const bestYoy = best((r) => r.yoy, "max");
   const newest = best((r) => r.age, "min");
+  const bestParking = best((r) => r.parking ?? null, "max");
+  const lowFar = best((r) => r.far ?? null, "min");
 
   const addable = recent.filter((r) => !items.some((i) => i.id === r.id)).slice(0, 6);
   const focusSearch = () => {
@@ -141,6 +151,9 @@ export function QuickCompare() {
                   <Metric label="1년 전 대비" value={r.yoy != null ? <Delta ratio={r.yoy} /> : "–"} badge={bestYoy === r.item.id ? "최고" : undefined} />
                   <Metric label="연식" value={r.age != null ? `${r.age}년차` : "–"} badge={newest === r.item.id ? "가장 새것" : undefined} />
                   <Metric label="세대수" value={r.households ? `${r.households.toLocaleString()}세대` : "–"} />
+                  <Metric label="세대당 주차" value={r.parking != null ? `${r.parking.toFixed(2)}대` : "–"} badge={bestParking === r.item.id ? "최고" : undefined} />
+                  {r.far != null && <Metric label="용적률" value={`${r.far}%`} badge={lowFar === r.item.id ? "최저" : undefined} />}
+                  {r.subway && <Metric label="지하철" value={<span className="truncate">{r.subway}</span>} />}
                 </dl>
               </>
             )}

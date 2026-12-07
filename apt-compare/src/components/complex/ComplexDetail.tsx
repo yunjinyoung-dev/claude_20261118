@@ -1,4 +1,5 @@
 "use client";
+import { ComplexFacts } from "./ComplexFacts";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -216,6 +217,9 @@ export function ComplexDetail({ id }: { id: string }) {
           formula="해당 평형의 가장 최근 전세 계약 1건 (월세 제외, 신규·갱신 모두 포함)"
         />
       </section>
+
+      {/* 단지 정보: 용적률·주차·교통 */}
+      <ComplexFacts info={data!.info} />
 
       {/* 시세 차트 */}
       <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
