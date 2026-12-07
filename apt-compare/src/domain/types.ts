@@ -118,7 +118,7 @@ export interface Listing {
 
 /* ───────────── 뉴스 ───────────── */
 
-export const NEWS_CATEGORIES = ["realestate", "rate_loan", "policy", "subscription", "global", "finance"] as const;
+export const NEWS_CATEGORIES = ["realestate", "rate_loan", "policy", "subscription", "global", "finance", "semiconductor", "tesla", "nvidia", "aerospace"] as const;
 export type NewsCategory = (typeof NEWS_CATEGORIES)[number];
 
 export interface NewsArticle {
@@ -153,6 +153,8 @@ export interface NewsDigest {
   fetchedAt: string;
   /** 일부 제공자/키워드가 실패한 경우 경고 (전체 실패 시에도 200 + 빈 목록) */
   warnings: string[];
+  /** 검색 모드: 수집된 전체 기사(최근 2일)에서 검색어가 들어간 기사 수 */
+  searchCount?: number;
   /** 출처별 수집 건수 (google, 국토교통부, naver …) */
   sourceCounts?: Record<string, number>;
 }

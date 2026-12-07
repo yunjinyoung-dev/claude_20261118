@@ -157,15 +157,31 @@ export interface DigestOptions {
   interest?: string[];
   /** 키워드 칩 필터 */
   word?: string;
+  /** 분류 탭: 지정하면 그 분류 기사를 최근 2일치 전부(최대 300건) 돌려준다 */
+  category?: NewsCategory;
+  /** 검색 모드: 공백으로 나눈 단어가 모두 제목·요약·언론사에 들어간 기사 */
+  q?: string;
   limit?: number;
   now?: Date;
+}
+
+const MAX_LIST = 300;
+
+/** 검색어 → 판별 함수 (대소문자 무시, 단어 모두 포함) */
+export function matchQuery(q: string): ((a: Pick<NewsArticle, "title" | "summary" | "press">) => boolean) | null {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return null;
+  return (a) => {
+    const hay = `${a.title} ${a.summary} ${a.press}`.toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  };
 }
 
 /** 수집·중복 제거된 전체 기사 → 화면용 다이제스트 */
 export function buildDigest(
   all: NewsArticle[],
   base: Pick<NewsDigest, "fetchedAt" | "warnings">,
-  { interest = [], word, limit = 120, now = new Date() }: DigestOptions = {},
+  { interest = [], word, category, q, limit = 120, now = new Date() }: DigestOptions = {},
 ): NewsDigest {
   const today = todayKST(now);
   const yesterday = todayKST(new Date(now.getTime() - 86400_000));
@@ -177,7 +193,11 @@ export function buildDigest(
     const hit = interest.filter((t) => a.title.includes(t));
     return hit.length ? { ...a, interest: hit } : a;
   };
-  const pool = (word ? all.filter((a) => a.title.includes(word)) : all).map(withInterest);
+  const match = q ? matchQuery(q) : null;
+  const searched = match ? all.filter(match) : all;
+  let pool = (word ? searched.filter((a) => a.title.includes(word)) : searched).map(withInterest);
+  if (category) pool = pool.filter((a) => a.categories.includes(category));
+  const focused = Boolean(match || category);
   // 관심지역 기사(최신 5건)를 먼저, 나머지는 최신순
   const interestFirst = pool.filter((a) => a.interest).slice(0, 5);
   const ids = new Set(interestFirst.map((a) => a.id));
@@ -189,7 +209,8 @@ export function buildDigest(
   }
   // 정부 보도자료(RSS)는 건수가 적고 며칠 묵은 경우가 많아 최신 기사에 밀리지 않게 항상 포함
   for (const a of rest) if (a.provider.startsWith("rss:")) pick.add(a.id);
-  const articles = [...interestFirst, ...rest.filter((a) => pick.has(a.id))];
+  // 검색·분류 지정 시에는 해당 기사를 전부 (최신순, 최대 300건)
+  const articles = focused ? [...interestFirst, ...rest].slice(0, MAX_LIST) : [...interestFirst, ...rest.filter((a) => pick.has(a.id))];
   const sourceCounts: Record<string, number> = {};
   for (const a of all) {
     const k = a.provider.replace(/^rss:/, "");
@@ -209,5 +230,6 @@ export function buildDigest(
     fetchedAt: base.fetchedAt,
     warnings: base.warnings,
     sourceCounts,
+    searchCount: match ? pool.length : undefined,
   };
 }

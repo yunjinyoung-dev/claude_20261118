@@ -79,3 +79,25 @@ describe("해외경제·금융기관 분류", () => {
     expect(categorize("아무 제목", ["카드사"])).toEqual(["finance"]);
   });
 });
+
+describe("검색 모드·분류 지정", () => {
+  const now = new Date("2026-12-04T05:00:00Z");
+  const all = dedupe([
+    art({ url: "https://a.com/1", title: "삼성전자 HBM 공급 확대", press: "A일보", publishedAt: "2026-12-04T04:00:00Z" }),
+    art({ url: "https://a.com/2", title: "SK하이닉스 HBM4 양산", press: "B경제", publishedAt: "2026-12-03T04:00:00Z" }),
+    art({ url: "https://a.com/3", title: "테슬라 로보택시 확대", press: "C뉴스", publishedAt: "2026-12-04T03:00:00Z" }),
+  ]);
+  const base = { fetchedAt: "", warnings: [] };
+  it("단어 모두 포함, 대소문자 무시, 어제 기사까지", () => {
+    const d = buildDigest(all, base, { q: "hbm", now });
+    expect(d.searchCount).toBe(2);
+    expect(d.articles.map((a) => a.url)).toEqual(["https://a.com/1", "https://a.com/2"]);
+    expect(buildDigest(all, base, { q: "삼성 hbm", now }).searchCount).toBe(1);
+    expect(buildDigest(all, base, { now }).searchCount).toBeUndefined();
+  });
+  it("테마 분류", () => {
+    expect(buildDigest(all, base, { category: "semiconductor", now }).articles.length).toBe(2);
+    expect(buildDigest(all, base, { category: "tesla", now }).articles.map((a) => a.url)).toEqual(["https://a.com/3"]);
+    expect(buildDigest(all, base, { category: "semiconductor", q: "삼성", now }).searchCount).toBe(1);
+  });
+});

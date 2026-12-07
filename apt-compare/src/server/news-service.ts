@@ -1,7 +1,7 @@
 import "server-only";
 import { buildDigest, dedupe, type DigestOptions } from "@/domain/news";
 import { todayKST } from "@/domain/dates";
-import type { NewsArticle, NewsDigest } from "@/domain/types";
+import { NEWS_CATEGORIES, type NewsArticle, type NewsDigest } from "@/domain/types";
 import { NEWS_KEYWORDS, NEWS_REVALIDATE_SECONDS } from "@/providers/news/keywords";
 import { NaverNewsProvider } from "@/providers/news/naver";
 import { RssNewsProvider } from "@/providers/news/rss";
@@ -70,7 +70,7 @@ function collect(list: NewsProvider[]): Promise<Collected> {
   });
 }
 
-const EMPTY = { articles: [], categoryCounts: { all: 0, realestate: 0, rate_loan: 0, policy: 0, subscription: 0, global: 0, finance: 0 }, topKeywords: [], todayCount: 0, yesterdayCount: 0, warnings: [] };
+const EMPTY = { articles: [], categoryCounts: Object.fromEntries(["all", ...NEWS_CATEGORIES].map((c) => [c, 0])) as NewsDigest["categoryCounts"], topKeywords: [], todayCount: 0, yesterdayCount: 0, warnings: [] };
 
 /** 화면용 뉴스. 어떤 경우에도 throw하지 않는다 (뉴스가 실패해도 대시보드는 정상 동작) */
 export async function getNewsDigest(opts: DigestOptions): Promise<NewsDigest> {

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import type { NewsCategory, NewsDigest } from "@/domain/types";
-import { NEWS_TABS } from "@/providers/news/keywords";
+import { NEWS_TABS, NEWS_TOPICS } from "@/providers/news/keywords";
 import { useInterestTerms } from "@/store/interest";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -18,6 +18,9 @@ export function NewsSection() {
   const interest = useInterestTerms();
   const [tab, setTab] = useState<TabKey>("all");
   const [word, setWord] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [qInput, setQInput] = useState("");
+  const [busy, setBusy] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [shown, setShown] = useState(LIST_PAGE);
   const [retry, setRetry] = useState(0);
@@ -30,17 +33,29 @@ export function NewsSection() {
     const params = new URLSearchParams();
     if (interestKey) params.set("interest", interestKey);
     if (word) params.set("word", word);
+    if (tab !== "all") params.set("cat", tab);
+    if (q) params.set("q", q);
+    setBusy(true);
     fetch(`/api/news?${params}`, { signal: ctrl.signal })
       .then((r) => r.json() as Promise<NewsDigest>)
       .then((data) => {
         setNow(new Date());
         setLoad({ kind: "ok", data });
+        setBusy(false);
       })
       .catch((e) => {
-        if ((e as Error).name !== "AbortError") setLoad({ kind: "error", message: "뉴스를 불러오지 못했습니다." });
+        if ((e as Error).name !== "AbortError") {
+          setLoad({ kind: "error", message: "뉴스를 불러오지 못했습니다." });
+          setBusy(false);
+        }
       });
     return () => ctrl.abort();
-  }, [interestKey, word, retry]);
+  }, [interestKey, word, tab, q, retry]);
+
+  const selectTab = (key: TabKey) => {
+    setTab((t) => (t === key && key !== "all" && NEWS_TOPICS.some((x) => x.key === key) ? "all" : key));
+    setShown(LIST_PAGE);
+  };
 
   // "n분 전" 갱신
   useEffect(() => {
@@ -74,6 +89,59 @@ export function NewsSection() {
 
       {data?.status === "ok" && (
         <>
+          {/* 수집 기사 검색 */}
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setQ(qInput.trim());
+              setShown(LIST_PAGE);
+            }}
+            className="flex gap-2"
+          >
+            <input
+              value={qInput}
+              onChange={(e) => setQInput(e.target.value)}
+              placeholder="모은 기사에서 검색 (예: 삼성 HBM, 금리 인하)"
+              aria-label="뉴스 검색"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button className="shrink-0 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700">검색</button>
+          </form>
+          {q && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <span>
+                &lsquo;<b>{q}</b>&rsquo; 검색 결과 <b>{(data.searchCount ?? 0).toLocaleString("ko-KR")}</b>건
+                <span className="text-xs text-blue-700"> · 최근 2일 수집 기사{tab !== "all" ? ` · ${[...NEWS_TOPICS, ...NEWS_TABS].find((t) => t.key === tab)?.label} 안에서` : ""}</span>
+              </span>
+              <button
+                onClick={() => {
+                  setQ("");
+                  setQInput("");
+                }}
+                className="shrink-0 rounded px-2 text-xs text-blue-700 hover:bg-blue-100"
+              >
+                검색 지우기 ✕
+              </button>
+            </div>
+          )}
+
+          {/* 관심 테마 */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <span className="shrink-0 text-xs text-slate-500">관심 테마</span>
+            {NEWS_TOPICS.map((t) => (
+              <button
+                key={t.key}
+                onClick={() => selectTab(t.key)}
+                aria-pressed={tab === t.key}
+                className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium ring-1 ${tab === t.key ? "bg-blue-600 text-white ring-blue-600" : "bg-blue-50 text-blue-800 ring-blue-200 hover:bg-blue-100"}`}
+              >
+                {t.label}
+                {!q && <span className="ml-1 text-xs opacity-70">{data.categoryCounts[t.key]}</span>}
+              </button>
+            ))}
+          </div>
+
           {/* 오늘의 키워드 */}
           {data.topKeywords.length > 0 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -109,14 +177,11 @@ export function NewsSection() {
                 key={t.key}
                 role="tab"
                 aria-selected={tab === t.key}
-                onClick={() => {
-                  setTab(t.key);
-                  setShown(LIST_PAGE);
-                }}
+                onClick={() => selectTab(t.key)}
                 className={`-mb-px shrink-0 border-b-2 px-3 py-2 text-sm ${tab === t.key ? "border-slate-900 font-semibold text-slate-900" : "border-transparent text-slate-500"}`}
               >
                 {t.label}
-                <span className="ml-1 text-xs text-slate-400">{data.categoryCounts[t.key]}</span>
+                {!q && <span className="ml-1 text-xs text-slate-400">{data.categoryCounts[t.key]}</span>}
               </button>
             ))}
           </div>
@@ -124,9 +189,9 @@ export function NewsSection() {
           {data.warnings.length > 0 && <p className="text-xs text-amber-700">일부 출처를 불러오지 못했어요: {data.warnings.join(", ")}</p>}
 
           {articles.length === 0 ? (
-            <EmptyState title={word ? `'${word}' 기사가 없어요` : "이 분류의 기사가 없어요"} />
+            <EmptyState title={q ? `'${q}'이(가) 들어간 기사가 없어요` : word ? `'${word}' 기사가 없어요` : "이 분류의 기사가 없어요"}>{q ? "최근 2일 동안 모은 기사 안에서만 찾아요. 다른 단어로 검색해 보세요." : null}</EmptyState>
           ) : (
-            <NewsList articles={articles} shown={shown} now={now} onMore={() => setShown((n) => n + LIST_PAGE)} />
+            <NewsList busy={busy} articles={articles} shown={shown} now={now} onMore={() => setShown((n) => n + LIST_PAGE)} />
           )}
 
           <p className="text-[11px] text-slate-400">
@@ -138,14 +203,14 @@ export function NewsSection() {
   );
 }
 
-function NewsList({ articles, shown, now, onMore }: { articles: NewsDigest["articles"]; shown: number; now: Date; onMore: () => void }) {
+function NewsList({ articles, shown, now, onMore, busy }: { articles: NewsDigest["articles"]; shown: number; now: Date; onMore: () => void; busy: boolean }) {
   const headlines = articles.slice(0, 2);
   const rest = articles.slice(2, 2 + shown);
   const groups: (typeof rest)[] = [];
   for (let i = 0; i < rest.length; i += GROUP) groups.push(rest.slice(i, i + GROUP));
 
   return (
-    <div className="space-y-3">
+    <div className={`space-y-3 transition-opacity ${busy ? "opacity-50" : ""}`}>
       <div className="grid gap-2 sm:grid-cols-2">
         {headlines.map((a) => (
           <HeadlineCard key={a.id} a={a} now={now} />
@@ -163,7 +228,7 @@ function NewsList({ articles, shown, now, onMore }: { articles: NewsDigest["arti
       </div>
       {articles.length > 2 + shown && (
         <button onClick={onMore} className="w-full rounded-lg bg-white py-2 text-sm text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
-          기사 더 보기
+          기사 더 보기 <span className="text-xs text-slate-400">({(articles.length - 2 - shown).toLocaleString("ko-KR")}건 남음)</span>
         </button>
       )}
     </div>
@@ -180,7 +245,7 @@ function CountDelta({ today, yesterday }: { today: number; yesterday: number }) 
         {diff === 0 ? "– 어제와 같음" : `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff).toLocaleString("ko-KR")}건`}
       </span>
       <span className="text-xs text-slate-400"> (어제 같은 시각 {yesterday.toLocaleString("ko-KR")}건)</span>
-      <FormulaTip formula="6개 검색어로 수집해 중복을 뺀 기사 중 오늘 0시~지금 발행 건수 vs 어제 0시~어제 같은 시각 발행 건수(한국시간). 검색어마다 최근 1,000건까지만 받을 수 있어 실제 전체 기사 수보다 적을 수 있는 추세 지표입니다." />
+      <FormulaTip formula="여러 검색어로 구글 뉴스에서 최근 2일치를 모아 중복을 뺀 기사 중 오늘 0시~지금 발행 건수 vs 어제 0시~어제 같은 시각 발행 건수(한국시간). 검색어마다 약 100건까지만 받을 수 있어 실제 전체 기사 수보다 적은 추세 지표입니다." />
     </p>
   );
 }
