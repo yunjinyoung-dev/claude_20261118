@@ -121,7 +121,7 @@ export function NewsSection() {
             ))}
           </div>
 
-          {data.warnings.length > 0 && <p className="text-xs text-amber-700">일부 키워드 수집 실패: {data.warnings.join(", ")}</p>}
+          {data.warnings.length > 0 && <p className="text-xs text-amber-700">일부 출처를 불러오지 못했어요: {data.warnings.join(", ")}</p>}
 
           {articles.length === 0 ? (
             <EmptyState title={word ? `'${word}' 기사가 없어요` : "이 분류의 기사가 없어요"} />

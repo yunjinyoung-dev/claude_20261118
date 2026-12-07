@@ -4,10 +4,11 @@ import type { NewsCategory } from "@/domain/types";
 export const NEWS_KEYWORDS: { keyword: string; categories: NewsCategory[] }[] = [
   { keyword: "부동산", categories: ["realestate"] },
   { keyword: "아파트 매매", categories: ["realestate"] },
-  { keyword: "금리", categories: ["rate_loan"] },
+  { keyword: "주담대 금리", categories: ["rate_loan"] },
   { keyword: "대출규제", categories: ["rate_loan", "policy"] },
   { keyword: "전세", categories: ["realestate"] },
   { keyword: "청약", categories: ["subscription"] },
+  { keyword: "부동산 대책", categories: ["policy"] },
 ];
 
 /** 제목에 이 단어가 있으면 카테고리를 추가로 붙인다 (검색어와 무관하게) */

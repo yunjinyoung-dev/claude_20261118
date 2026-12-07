@@ -85,12 +85,13 @@ export function dedupe(articles: NewsArticle[]): NewsArticle[] {
       dup.matchedKeywords = [...new Set([...dup.matchedKeywords, ...a.matchedKeywords])];
       continue;
     }
-    const copy = { ...a, matchedKeywords: [...a.matchedKeywords] };
+    const copy = { ...a, matchedKeywords: [...a.matchedKeywords], categories: [...a.categories] };
     byUrl.set(u, copy);
     if (t.length >= 8) byTitle.set(t, copy);
     out.push(copy);
   }
-  for (const a of out) a.categories = categorize(a.title, a.matchedKeywords);
+  // 제공자가 미리 정한 카테고리(예: 국토부 보도자료 = 정책)는 유지
+  for (const a of out) a.categories = [...new Set([...a.categories, ...categorize(a.title, a.matchedKeywords)])];
   return out.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 }
 

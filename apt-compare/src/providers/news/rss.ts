@@ -1,6 +1,6 @@
 import "server-only";
 import { hashId, normalizeUrl, stripHtml } from "@/domain/news";
-import type { NewsArticle } from "@/domain/types";
+import type { NewsArticle, NewsCategory } from "@/domain/types";
 import { NEWS_REVALIDATE_SECONDS } from "./keywords";
 import { NewsApiError, type NewsProvider, type NewsQuery } from "./types";
 
@@ -12,8 +12,19 @@ import { NewsApiError, type NewsProvider, type NewsQuery } from "./types";
  */
 export class RssNewsProvider implements NewsProvider {
   readonly name: string;
-  constructor(private readonly press: string, private readonly feedUrl: string) {
+  fetchAll?: () => Promise<NewsArticle[]>;
+  /**
+   * all: 검색어로 거르지 않고 목록 전체를 쓴다 (예: 국토부 보도자료 → 모두 '정책')
+   */
+  constructor(
+    private readonly press: string,
+    private readonly feedUrl: string,
+    opts: { all?: boolean; categories?: NewsCategory[] } = {},
+  ) {
     this.name = `rss:${press}`;
+    if (opts.all) {
+      this.fetchAll = async () => (await this.items()).map((a) => ({ ...a, categories: opts.categories ?? [], matchedKeywords: [] }));
+    }
   }
 
   private async items(): Promise<NewsArticle[]> {
@@ -21,7 +32,11 @@ export class RssNewsProvider implements NewsProvider {
     try {
       const res = await fetch(this.feedUrl, { next: { revalidate: NEWS_REVALIDATE_SECONDS }, signal: AbortSignal.timeout(10000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      xml = await res.text();
+      // 공공기관 RSS는 EUC-KR인 경우가 있어 선언된 인코딩으로 읽는다
+      const buf = await res.arrayBuffer();
+      const head = new TextDecoder("ascii").decode(buf.slice(0, 200));
+      const enc = head.match(/encoding=["']([\w-]+)["']/i)?.[1]?.toLowerCase() ?? "utf-8";
+      xml = new TextDecoder(enc === "euc-kr" || enc === "ks_c_5601-1987" ? "euc-kr" : "utf-8").decode(buf);
     } catch (e) {
       throw new NewsApiError(`${this.press} RSS를 불러오지 못했습니다 (${(e as Error).message})`, "network");
     }

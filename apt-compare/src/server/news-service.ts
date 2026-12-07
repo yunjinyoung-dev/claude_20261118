@@ -5,6 +5,10 @@ import type { NewsArticle, NewsDigest } from "@/domain/types";
 import { NEWS_KEYWORDS, NEWS_REVALIDATE_SECONDS } from "@/providers/news/keywords";
 import { NaverNewsProvider } from "@/providers/news/naver";
 import { RssNewsProvider } from "@/providers/news/rss";
+import { GoogleNewsProvider } from "@/providers/news/google";
+
+/** 국토교통부 보도자료 RSS (국토부 RSS 서비스 안내 페이지 기준) */
+const MOLIT_PRESS_RSS = "https://www.molit.go.kr/dev/board/board_rss.jsp?rss_id=NEWS";
 import { SampleNewsProvider } from "@/providers/news/sample";
 import { NewsApiError, type NewsProvider } from "@/providers/news/types";
 import { cached } from "./cache";
@@ -24,6 +28,11 @@ function providers(): NewsProvider[] {
     const [press, url] = entry.split("|");
     if (press && url) list.push(new RssNewsProvider(press.trim(), url.trim()));
   }
+  // 키 없이 쓰는 기본 출처 (끄려면 NEWS_FREE_SOURCES=0)
+  if (process.env.NEWS_FREE_SOURCES !== "0" && process.env.USE_SAMPLE_DATA !== "1") {
+    list.push(new GoogleNewsProvider());
+    list.push(new RssNewsProvider("국토교통부", MOLIT_PRESS_RSS, { all: true, categories: ["policy"] }));
+  }
   if (list.length === 0 && process.env.USE_SAMPLE_DATA === "1") list.push(new SampleNewsProvider());
   return list;
 }
@@ -41,8 +50,8 @@ function collect(list: NewsProvider[]): Promise<Collected> {
   return cached(`news:${list.map((p) => p.name).join(",")}`, NEWS_REVALIDATE_SECONDS, async () => {
     // 어제 0시(KST)까지 넘겨 받아야 "어제 대비" 계산이 가능
     const since = new Date(`${todayKST(new Date(Date.now() - 86400_000))}T00:00:00+09:00`).toISOString();
-    const jobs = list.flatMap((p) => NEWS_KEYWORDS.map(({ keyword }) => ({ p, keyword })));
-    const results = await Promise.allSettled(jobs.map(({ p, keyword }) => p.fetch({ keyword, limit: 1000, since })));
+    const jobs = list.flatMap((p) => (p.fetchAll ? [{ p, keyword: p.name }] : NEWS_KEYWORDS.map(({ keyword }) => ({ p, keyword }))));
+    const results = await Promise.allSettled(jobs.map(({ p, keyword }) => (p.fetchAll ? p.fetchAll() : p.fetch({ keyword, limit: 1000, since }))));
     const warnings: string[] = [];
     const raw: NewsArticle[] = [];
     let firstError: string | undefined;
@@ -51,7 +60,7 @@ function collect(list: NewsProvider[]): Promise<Collected> {
       else {
         const msg = r.reason instanceof NewsApiError ? r.reason.message : String(r.reason);
         firstError ??= msg;
-        warnings.push(`'${jobs[i].keyword}' 기사 수집 실패`);
+        warnings.push(jobs[i].p.fetchAll ? `${jobs[i].p.name.replace("rss:", "")} 보도자료를 불러오지 못했어요` : `'${jobs[i].keyword}' 기사 수집 실패`);
         console.warn(`[news] ${jobs[i].p.name}/${jobs[i].keyword}:`, msg);
       }
     });

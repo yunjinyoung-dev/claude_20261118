@@ -11,6 +11,8 @@ import type { NewsArticle } from "@/domain/types";
 export interface NewsProvider {
   readonly name: string;
   fetch(query: NewsQuery): Promise<NewsArticle[]>;
+  /** 검색어와 상관없이 목록 전체를 한 번만 받는 제공자 (예: 국토부 보도자료) */
+  fetchAll?(): Promise<NewsArticle[]>;
 }
 
 export interface NewsQuery {
