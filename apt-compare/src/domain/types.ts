@@ -136,6 +136,8 @@ export interface NewsArticle {
   provider: string;
   /** 제목에 들어간 내 관심지역 이름 (응답 시 계산) */
   interest?: string[];
+  /** 중요도 (응답 시 계산, domain/news-importance.ts) */
+  importance?: { stars: 1 | 2 | 3 | 4 | 5; coverage: number; cluster: string; reasons: string[] };
 }
 
 export interface NewsDigest {
@@ -143,6 +145,8 @@ export interface NewsDigest {
   /** status가 ok가 아닐 때 안내 문구 */
   message?: string;
   articles: NewsArticle[];
+  /** 중요도순: 같은 소식은 하나로 묶은 대표 기사 (별 많은 순) */
+  hot?: NewsArticle[];
   /** 전체 수집 기사 중 카테고리별 오늘 기사 수 */
   categoryCounts: Record<NewsCategory | "all", number>;
   /** 오늘 기사 제목에서 뽑은 상위 키워드 */

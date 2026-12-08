@@ -1,6 +1,7 @@
 import { CATEGORY_TITLE_RULES, NEWS_KEYWORDS, TITLE_ONLY_CATEGORIES } from "@/providers/news/keywords";
 import { todayKST } from "./dates";
 import { NEWS_CATEGORIES, type NewsArticle, type NewsCategory, type NewsDigest } from "./types";
+import { hottest, rankImportance } from "./news-importance";
 
 /* ───────────── 정리 ───────────── */
 
@@ -106,7 +107,7 @@ const STOPWORDS = new Set([
   "대출", "규제", "예시",
 ]);
 
-function tokenize(title: string): string[] {
+export function tokenize(title: string): string[] {
   const tokens = title.split(/[^0-9A-Za-z가-힣]+/).filter(Boolean);
   const out = new Set<string>();
   for (let t of tokens) {
@@ -189,9 +190,11 @@ export function buildDigest(
   const categoryCounts = { all: todays.length, ...Object.fromEntries(NEWS_CATEGORIES.map((c) => [c, 0])) } as Record<NewsCategory | "all", number>;
   for (const a of todays) for (const c of a.categories) categoryCounts[c]++;
 
+  const importance = rankImportance(all, now);
   const withInterest = (a: NewsArticle): NewsArticle => {
     const hit = interest.filter((t) => a.title.includes(t));
-    return hit.length ? { ...a, interest: hit } : a;
+    const imp = importance.get(a.id);
+    return { ...a, ...(hit.length ? { interest: hit } : {}), ...(imp ? { importance: imp } : {}) };
   };
   const match = q ? matchQuery(q) : null;
   const searched = match ? all.filter(match) : all;
@@ -221,6 +224,7 @@ export function buildDigest(
   return {
     status: "ok",
     articles,
+    hot: hottest(pool).slice(0, MAX_LIST),
     categoryCounts,
     topKeywords: topKeywords(todays.map((a) => a.title)),
     todayCount: todays.length,
