@@ -66,6 +66,8 @@ body {
 .dark .ring-slate-100 { --tw-ring-color: #222d42; }
 .dark .divide-slate-100 > :not(:last-child) { border-color: #222d42; }
 .dark .border-slate-200 { border-color: #283449; }
+.dark .border-l-slate-200 { border-left-color: #2a3547; }
+.dark .border-l-slate-300 { border-left-color: #3b475a; }
 .dark .ring-slate-200 { --tw-ring-color: #283449; }
 .dark .divide-slate-200 > :not(:last-child) { border-color: #283449; }
 .dark .border-slate-300 { border-color: #36445b; }

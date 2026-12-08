@@ -1,27 +1,27 @@
 "use client";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { NewsCategory, NewsDigest } from "@/domain/types";
 import { NEWS_TABS, NEWS_TOPICS } from "@/providers/news/keywords";
 import { useInterestTerms } from "@/store/interest";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/States";
-import { NewsRow, Stars } from "./NewsCard";
+import { NewsRow } from "./NewsCard";
 import { IMPORTANCE_FORMULA } from "@/domain/news-importance";
 
 type TabKey = "all" | NewsCategory;
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ok"; data: NewsDigest };
 
-const LIST_PAGE = 10;
+const LIST_PAGE = 15;
 
 export function NewsSection() {
   const interest = useInterestTerms();
   const [tab, setTab] = useState<TabKey>("all");
-  const [word, setWord] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [qInput, setQInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sort, setSort] = useState<"hot" | "new">("hot");
+  const [stars, setStars] = useState<number | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [shown, setShown] = useState(LIST_PAGE);
   const [retry, setRetry] = useState(0);
@@ -33,7 +33,6 @@ export function NewsSection() {
     setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "loading" }));
     const params = new URLSearchParams();
     if (interestKey) params.set("interest", interestKey);
-    if (word) params.set("word", word);
     if (tab !== "all") params.set("cat", tab);
     if (q) params.set("q", q);
     setBusy(true);
@@ -51,7 +50,7 @@ export function NewsSection() {
         }
       });
     return () => ctrl.abort();
-  }, [interestKey, word, tab, q, retry]);
+  }, [interestKey, tab, q, retry]);
 
   const selectTab = (key: TabKey) => {
     setTab((t) => (t === key && key !== "all" && NEWS_TOPICS.some((x) => x.key === key) ? "all" : key));
@@ -65,18 +64,40 @@ export function NewsSection() {
   }, []);
 
   const data = load.kind === "ok" ? load.data : null;
+  // 같은 소식은 하나로 묶은 목록(hot)을 최신순으로, 별 필터 적용
   const articles = useMemo(
-    () => ((sort === "hot" ? data?.hot : undefined) ?? data?.articles ?? []).filter((a) => tab === "all" || a.categories.includes(tab)),
-    [data, tab, sort],
+    () =>
+      [...(data?.hot ?? data?.articles ?? [])]
+        .filter((a) => (tab === "all" || a.categories.includes(tab)) && (stars == null || a.importance?.stars === stars))
+        .sort((x, y) => y.publishedAt.localeCompare(x.publishedAt)),
+    [data, tab, stars],
   );
+  const starCounts = useMemo(() => {
+    const c = [0, 0, 0, 0, 0, 0];
+    for (const a of data?.hot ?? []) if (tab === "all" || a.categories.includes(tab)) c[a.importance?.stars ?? 1]++;
+    return c;
+  }, [data, tab]);
 
   return (
     <section aria-labelledby="news-title" className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h2 id="news-title" className="text-base font-bold">
-          부동산·경제 뉴스
-        </h2>
-        {data?.status === "ok" && <CountDelta today={data.todayCount} yesterday={data.yesterdayCount} />}
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="news-title" className="text-xl font-extrabold tracking-tight">
+            뉴스
+          </h2>
+          {data?.status === "ok" && <CountDelta today={data.todayCount} yesterday={data.yesterdayCount} />}
+        </div>
+        <button
+          onClick={() => setSearchOpen((o) => !o || Boolean(q))}
+          aria-label="뉴스 검색"
+          aria-expanded={searchOpen || Boolean(q)}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-lg ring-1 ring-slate-200 hover:bg-slate-100"
+        >
+          <svg aria-hidden viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </button>
       </div>
 
       {load.kind === "loading" && <NewsSkeleton />}
@@ -90,37 +111,39 @@ export function NewsSection() {
 
       {data?.status === "ok" && (
         <>
-          {/* 수집 기사 검색 */}
-          <form
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setQ(qInput.trim());
-              setShown(LIST_PAGE);
-            }}
-            className="relative"
-          >
-            <input
-              type="search"
-              value={qInput}
-              onChange={(e) => setQInput(e.target.value)}
-              placeholder="🔍 모은 기사에서 검색 (예: 삼성 HBM)"
-              aria-label="뉴스 검색"
-              enterKeyHint="search"
-              className="h-9 w-full rounded-lg border border-slate-300 bg-white pr-14 pl-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-            <button className="absolute top-1 right-1 h-7 rounded-md bg-slate-900 px-2.5 text-xs font-semibold text-white hover:bg-slate-700">검색</button>
-          </form>
+          {(searchOpen || q) && (
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setQ(qInput.trim());
+                setShown(LIST_PAGE);
+              }}
+              className="relative"
+            >
+              <input
+                type="search"
+                autoFocus={!q}
+                value={qInput}
+                onChange={(e) => setQInput(e.target.value)}
+                placeholder="모은 기사에서 검색 (예: 삼성 HBM)"
+                aria-label="뉴스 검색어"
+                enterKeyHint="search"
+                className="h-10 w-full rounded-full border border-slate-300 bg-white pr-16 pl-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+              <button className="absolute top-1.5 right-1.5 h-7 rounded-full bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-700">검색</button>
+            </form>
+          )}
           {q && (
             <div className="flex items-center justify-between gap-2 rounded-lg bg-blue-50 px-3 py-1.5 text-xs text-blue-900">
               <span>
-                &lsquo;<b>{q}</b>&rsquo; {(data.searchCount ?? 0).toLocaleString("ko-KR")}건
-                <span className="text-blue-700"> · 최근 2일{tab !== "all" ? ` · ${[...NEWS_TABS, ...NEWS_TOPICS].find((t) => t.key === tab)?.label}` : ""}</span>
+                &lsquo;<b>{q}</b>&rsquo; {(data.searchCount ?? 0).toLocaleString("ko-KR")}건<span className="text-blue-700"> · 최근 2일</span>
               </span>
               <button
                 onClick={() => {
                   setQ("");
                   setQInput("");
+                  setSearchOpen(false);
                 }}
                 className="shrink-0 rounded px-1.5 text-blue-700 hover:bg-blue-100"
               >
@@ -129,93 +152,55 @@ export function NewsSection() {
             </div>
           )}
 
-          {/* 분류 + 관심 테마: 한 줄 */}
-          <div role="tablist" aria-label="뉴스 분류" className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:px-0">
-            {[...NEWS_TABS, ...NEWS_TOPICS].map((t, i) => (
-              <Fragment key={t.key}>
-                {i === NEWS_TABS.length && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-slate-300" />}
-                <button
-                  role="tab"
-                  aria-selected={tab === t.key}
-                  onClick={() => selectTab(t.key)}
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${
-                    tab === t.key ? "bg-slate-900 font-semibold text-white" : i >= NEWS_TABS.length ? "bg-blue-50 text-blue-800 hover:bg-blue-100" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {t.label}
-                  {!q && <span className="ml-1 opacity-60">{data.categoryCounts[t.key]}</span>}
-                </button>
-              </Fragment>
+          {/* 분류 + 관심 테마 */}
+          <div role="tablist" aria-label="뉴스 분류" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:px-0">
+            {[...NEWS_TABS, ...NEWS_TOPICS].map((t) => (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => selectTab(t.key)}
+                className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium ${
+                  tab === t.key ? "bg-slate-900 text-white" : "bg-white text-slate-500 ring-1 ring-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {t.label}
+              </button>
             ))}
           </div>
 
-          {/* 오늘의 키워드 */}
-          {!q && data.topKeywords.length > 0 && (
-            <div className="-mx-4 flex items-center gap-1 overflow-x-auto px-4 text-xs sm:mx-0 sm:px-0">
-              <span className="shrink-0 text-slate-400">
-                많이 나온 말
-                <FormulaTip formula="오늘(한국시간) 수집된 기사 제목에서 단어를 뽑아 등장한 기사 수가 많은 순 5개. 검색어 자체(부동산·금리 등)와 숫자는 제외합니다. 누르면 그 단어가 들어간 기사만 봅니다." />
-              </span>
-              {data.topKeywords.map((k) => (
-                <button
-                  key={k.word}
-                  onClick={() => {
-                    setWord((w) => (w === k.word ? null : k.word));
-                    setShown(LIST_PAGE);
-                  }}
-                  aria-pressed={word === k.word}
-                  className={`shrink-0 rounded px-1.5 py-0.5 ${word === k.word ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
-                >
-                  #{k.word}
-                </button>
-              ))}
-              {word && !data.topKeywords.some((k) => k.word === word) && (
-                <button onClick={() => setWord(null)} className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 text-white">
-                  #{word} ✕
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 정렬 */}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div role="radiogroup" aria-label="뉴스 정렬" className="inline-flex rounded-lg bg-slate-100 p-0.5">
-              {(
-                [
-                  ["hot", "중요도순"],
-                  ["new", "최신순"],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  role="radio"
-                  aria-checked={sort === k}
-                  onClick={() => {
-                    setSort(k);
-                    setShown(LIST_PAGE);
-                  }}
-                  className={`rounded-md px-2.5 py-1 ${sort === k ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-500"}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <span className="text-slate-400">
-              <span className="text-amber-500">★</span> 많을수록 큰 이슈 (5개 만점)
-              <FormulaTip label="중요도 기준" formula={IMPORTANCE_FORMULA} />
-            </span>
+          {/* 중요도 별 필터 */}
+          <div role="radiogroup" aria-label="중요도로 거르기" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            {[5, 4, 3, 2, 1].map((n) => (
+              <button
+                key={n}
+                role="radio"
+                aria-checked={stars === n}
+                aria-label={`별 ${n}개 기사만 (${starCounts[n]}건)`}
+                onClick={() => {
+                  setStars((s) => (s === n ? null : n));
+                  setShown(LIST_PAGE);
+                }}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-sm leading-none tracking-[-1px] ring-1 ${
+                  stars === n ? "bg-slate-900 text-white ring-slate-900" : "bg-white text-slate-800 ring-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {"★".repeat(n)}
+              </button>
+            ))}
+            <FormulaTip label="중요도 기준" formula={`별이 많을수록 사회적으로 크게 다뤄지는 이슈예요(5개 만점). 왼쪽 색 막대: 빨강 ★5 · 주황 ★4 · 노랑 ★3 · 회색 ★1~2. ${IMPORTANCE_FORMULA}`} />
           </div>
 
           {data.warnings.length > 0 && <p className="text-xs text-amber-700">일부 출처를 불러오지 못했어요: {data.warnings.join(", ")}</p>}
 
           {articles.length === 0 ? (
-            <EmptyState title={q ? `'${q}'이(가) 들어간 기사가 없어요` : word ? `'${word}' 기사가 없어요` : "이 분류의 기사가 없어요"}>{q ? "최근 2일 동안 모은 기사 안에서만 찾아요. 다른 단어로 검색해 보세요." : null}</EmptyState>
+            <EmptyState title={q ? `'${q}'이(가) 들어간 기사가 없어요` : stars ? `별 ${stars}개 기사가 없어요` : "이 분류의 기사가 없어요"}>{q ? "최근 2일 동안 모은 기사 안에서만 찾아요. 다른 단어로 검색해 보세요." : null}</EmptyState>
           ) : (
-            <NewsList busy={busy} articles={articles} shown={shown} now={now} grouped={sort === "hot"} onMore={() => setShown((n) => n + LIST_PAGE)} />
+            <NewsList busy={busy} articles={articles} shown={shown} now={now} onMore={() => setShown((n) => n + LIST_PAGE)} />
           )}
 
           <p className="text-[11px] text-slate-400">
-            구글 뉴스·국토교통부 보도자료 RSS의 제목만 보여 주고, 누르면 언론사 원문으로 이동해요. {interest.length > 0 && `'관심지역'은 최근 본 단지의 지역명(${interest.slice(0, 3).join(", ")}${interest.length > 3 ? " 등" : ""})이 제목에 든 기사예요.`}
+            구글 뉴스·국토교통부 보도자료 RSS의 제목만 보여 주고, 누르면 언론사 원문으로 이동해요. 같은 소식은 하나로 묶었어요. {interest.length > 0 && `'관심지역'은 최근 본 단지의 지역명(${interest.slice(0, 3).join(", ")}${interest.length > 3 ? " 등" : ""})이 제목에 든 기사예요.`}
           </p>
         </>
       )}
@@ -223,39 +208,19 @@ export function NewsSection() {
   );
 }
 
-const STAR_LABEL: Record<number, string> = { 5: "핫이슈", 4: "주요 뉴스", 3: "주목할 뉴스", 2: "일반", 1: "단신" };
-
-function NewsList({ articles, shown, now, onMore, busy, grouped }: { articles: NewsDigest["articles"]; shown: number; now: Date; onMore: () => void; busy: boolean; grouped: boolean }) {
-  const list = articles.slice(0, shown);
-  // 중요도순: 별 개수별 묶음, 최신순: 한 묶음
-  const groups: { stars: number | null; items: typeof list }[] = [];
-  for (const a of list) {
-    const s = grouped ? (a.importance?.stars ?? 1) : null;
-    const last = groups[groups.length - 1];
-    if (last && last.stars === s) last.items.push(a);
-    else groups.push({ stars: s, items: [a] });
-  }
+function NewsList({ articles, shown, now, onMore, busy }: { articles: NewsDigest["articles"]; shown: number; now: Date; onMore: () => void; busy: boolean }) {
   return (
-    <div className={`space-y-2 transition-opacity ${busy ? "opacity-50" : ""}`}>
-      {groups.map((g) => (
-        <section key={g.stars ?? "all"} aria-label={g.stars ? `별 ${g.stars}개 ${STAR_LABEL[g.stars]}` : undefined}>
-          {g.stars && (
-            <h3 className="mb-1 flex items-center gap-1.5 px-1 text-xs font-semibold text-slate-600">
-              <Stars n={g.stars} className="text-sm" /> {STAR_LABEL[g.stars]}
-            </h3>
-          )}
-          <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 sm:grid sm:grid-cols-2 sm:divide-y-0">
-            {g.items.map((a) => (
-              <li key={a.id} className="sm:border-b sm:border-slate-100">
-                <NewsRow a={a} now={now} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+    <div className={`transition-opacity ${busy ? "opacity-50" : ""}`}>
+      <ul className="divide-y divide-slate-200 sm:grid sm:grid-cols-2 sm:gap-x-6 sm:divide-y-0">
+        {articles.slice(0, shown).map((a) => (
+          <li key={a.id} className="sm:border-b sm:border-slate-200">
+            <NewsRow a={a} now={now} />
+          </li>
+        ))}
+      </ul>
       {articles.length > shown && (
-        <button onClick={onMore} className="w-full rounded-lg bg-white py-2 text-xs text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
-          기사 더 보기 <span className="text-slate-400">({(articles.length - shown).toLocaleString("ko-KR")}건 남음)</span>
+        <button onClick={onMore} className="mt-2 w-full rounded-full bg-white py-2.5 text-sm text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
+          기사 더 보기 <span className="text-xs text-slate-400">({(articles.length - shown).toLocaleString("ko-KR")}건 남음)</span>
         </button>
       )}
     </div>
