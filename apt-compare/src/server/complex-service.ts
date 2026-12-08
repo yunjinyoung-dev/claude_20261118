@@ -135,8 +135,8 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
       rows: [] as RentRow[],
       warnings: [
         e instanceof TransactionApiError && e.code === "auth"
-          ? "전월세 실거래 API 인증에 실패해 전세 정보를 표시하지 못했습니다. 공공데이터포털에서 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 상태를 확인하세요."
-          : `전월세 조회 실패: ${(e as Error).message}`,
+          ? "전세 정보 없음: 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 승인이 필요해요."
+          : `전세 정보를 잠시 불러오지 못했어요: ${(e as Error).message}`,
       ],
     })),
   ]);

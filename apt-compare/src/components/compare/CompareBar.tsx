@@ -16,7 +16,7 @@ export function CompareBar() {
   if (!mounted || items.length === 0 || pathname === "/" || pathname.startsWith("/compare")) return null;
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-2 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur">
+    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur">
       <div className="mx-auto flex max-w-5xl items-center gap-2">
         <span className="shrink-0 text-sm font-semibold">
           비교함 {items.length}/{COMPARE_LIMIT}

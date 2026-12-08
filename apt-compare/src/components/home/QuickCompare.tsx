@@ -134,7 +134,7 @@ export function QuickCompare() {
 
       <ul className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
         {rows.map((r) => (
-          <li key={r.item.id} className="relative w-52 shrink-0 snap-start rounded-xl bg-slate-50 p-3 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
+          <li key={r.item.id} className="relative w-[calc(50%-4px)] min-w-40 shrink-0 snap-start rounded-xl bg-slate-50 p-3 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
             <button onClick={() => remove(r.item.id)} aria-label={`${r.item.name ?? r.item.id} 빼기`} className="absolute top-1.5 right-1.5 rounded px-1 text-slate-300 hover:bg-slate-200 hover:text-slate-600">
               ✕
             </button>
@@ -164,7 +164,7 @@ export function QuickCompare() {
                     새 거래 {r.fresh}건
                   </Link>
                 ) : null}
-                <p className="mt-2 text-xl font-bold">
+                <p className="mt-2 text-lg leading-tight font-bold sm:text-xl">
                   {r.latest ? formatManwon(r.latest.price) : "거래 없음"} <RecordBadge short record={r.record} />
                 </p>
                 <p className="text-[11px] text-slate-500">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
@@ -183,7 +183,7 @@ export function QuickCompare() {
           </li>
         ))}
         {items.length < COMPARE_LIMIT && (
-          <li className="w-52 shrink-0 snap-start sm:w-auto">
+          <li className="w-[calc(50%-4px)] min-w-40 shrink-0 snap-start sm:w-auto">
             <button
               onClick={focusSearch}
               className="flex h-full min-h-32 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-3 text-sm text-slate-500 hover:border-blue-400 hover:text-blue-600"
@@ -227,9 +227,9 @@ export function QuickCompare() {
 function Metric({ label, value, badge }: { label: string; value: React.ReactNode; badge?: string }) {
   return (
     <div className="flex items-center justify-between gap-1">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="flex items-center gap-1 font-medium">
-        {badge && <span className="rounded bg-blue-100 px-1 text-[10px] text-blue-700">{badge}</span>}
+      <dt className="shrink-0 whitespace-nowrap text-slate-500">{label}</dt>
+      <dd className="flex min-w-0 items-center justify-end gap-1 text-right font-medium">
+        {badge && <span className="shrink-0 rounded bg-blue-100 px-1 text-[10px] whitespace-nowrap text-blue-700">{badge}</span>}
         {value}
       </dd>
     </div>

@@ -158,7 +158,7 @@ export function CompareView() {
       </header>
 
       {anySample && <SampleBanner />}
-      {warnings.map((w) => (
+      {warnings.filter((w, i) => !w.startsWith("전세 정보") || warnings.findIndex((x) => x.startsWith("전세 정보")) === i).map((w) => (
         <Notice key={w}>{w}</Notice>
       ))}
 

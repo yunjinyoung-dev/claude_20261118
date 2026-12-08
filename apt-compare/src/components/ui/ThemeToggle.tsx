@@ -33,7 +33,7 @@ export function ThemeToggle() {
     return () => mq.removeEventListener("change", on);
   }, [theme]);
 
-  if (!theme) return <span className="inline-block h-8 w-20" />;
+  if (!theme) return <span className="inline-block h-8 w-8 sm:w-20" />;
 
   return (
     <button
@@ -46,10 +46,10 @@ export function ThemeToggle() {
       }}
       aria-label={`화면 모드: ${LABEL[theme]} (눌러서 ${LABEL[NEXT[theme]]}로 변경)`}
       title="화면 모드 바꾸기"
-      className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-xs text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100"
+      className="inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full bg-white px-2 text-xs sm:px-3 text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100"
     >
       <span aria-hidden>{ICON[theme]}</span>
-      {LABEL[theme]}
+      <span className="hidden sm:inline">{LABEL[theme]}</span>
     </button>
   );
 }

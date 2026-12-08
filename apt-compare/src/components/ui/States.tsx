@@ -21,5 +21,5 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 }
 
 export function Notice({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-900 ring-1 ring-amber-200">{children}</div>;
+  return <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:px-4 sm:text-sm ring-1 ring-amber-200">{children}</div>;
 }
