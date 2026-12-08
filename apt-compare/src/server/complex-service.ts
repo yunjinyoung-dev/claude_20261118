@@ -1,4 +1,5 @@
 import "server-only";
+import { buildPeers } from "@/domain/metrics/neighborhood";
 import { clusterAreaKeys, groupAreas } from "@/domain/area";
 import type { ComplexDetailResponse, ComplexSearchResponse, ComplexSummary } from "@/domain/api";
 import { recentMonths, ymLabel } from "@/domain/dates";
@@ -183,6 +184,7 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
     rents: rents.map(stripRent).sort((a, b) => b.date.localeCompare(a.date)),
     warnings: [...tr.warnings, ...rt.warnings],
     fetchedAt: new Date().toISOString(),
+    peers: buildPeers(tr.rows, `${months[Math.max(0, months.length - 12)].slice(0, 4)}-${months[Math.max(0, months.length - 12)].slice(4)}-01`),
   };
 }
 

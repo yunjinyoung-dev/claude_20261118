@@ -13,6 +13,10 @@ import { useRecentComplexes } from "@/store/recent";
 import { Delta } from "@/components/ui/Delta";
 import { toast } from "@/components/ui/Toast";
 import { extraOf } from "@/components/complex/ComplexFacts";
+import { RecordBadge } from "@/components/complex/RecordBadge";
+import { recordInfo, type RecordInfo } from "@/domain/metrics/neighborhood";
+import { makeSeen, newTradesSince } from "@/domain/seen-trades";
+import { useSeenTrades } from "@/store/seen-trades";
 import { useComplexDetails, type DetailState } from "@/components/compare/useComplexDetails";
 
 export const SEARCH_INPUT_ID = "complex-search-input";
@@ -28,6 +32,8 @@ interface Row {
   age: number | null;
   households: number | null;
   far?: number;
+  record?: RecordInfo | null;
+  fresh?: number;
   parking?: number;
   subway?: string;
 }
@@ -43,6 +49,14 @@ export function QuickCompare() {
 
   const ids = useMemo(() => items.map((i) => i.id), [items]);
   const { states, retry } = useComplexDetails(mounted ? ids : [], 3);
+  const { all: seen, mark } = useSeenTrades();
+  // 처음 담긴 단지는 지금 거래를 기준으로 기록해 두고, 이후 새 거래만 표시 (상세를 열면 초기화)
+  useEffect(() => {
+    for (const id of ids) {
+      const st = states[id];
+      if (st?.status === "ok" && !seen[id]) mark(id, makeSeen(st.data.trades));
+    }
+  }, [ids, states, seen, mark]);
 
   const rows: Row[] = items.map((item) => {
     const state = states[item.id];
@@ -64,6 +78,8 @@ export function QuickCompare() {
       age: d.complex.buildYear ? new Date().getFullYear() - d.complex.buildYear : null,
       households: meta[item.id]?.households ?? d.complex.households ?? null,
       far: ex?.building?.status === "ok" ? ex.building.far : undefined,
+      record: recordInfo(d.trades, a?.key),
+      fresh: newTradesSince(d.trades, seen[item.id]).length,
       parking: ex?.parking?.perHousehold,
       subway: ex?.subway?.station ? `${ex.subway.station}역${ex.subway.walk ? ` ${ex.subway.walk.replace("이내", "")}` : ""}` : undefined,
     };
@@ -143,7 +159,14 @@ export function QuickCompare() {
               </div>
             ) : (
               <>
-                <p className="mt-2 text-xl font-bold">{r.latest ? formatManwon(r.latest.price) : "거래 없음"}</p>
+                {r.fresh ? (
+                  <Link href={`/complex/${encodeURIComponent(r.item.id)}`} className="mt-1 inline-block rounded-full bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                    새 거래 {r.fresh}건
+                  </Link>
+                ) : null}
+                <p className="mt-2 text-xl font-bold">
+                  {r.latest ? formatManwon(r.latest.price) : "거래 없음"} <RecordBadge short record={r.record} />
+                </p>
                 <p className="text-[11px] text-slate-500">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
                 <dl className="mt-2 space-y-1 text-xs">
                   <Metric label="3개월 중간값" value={r.recent3 != null ? formatManwon(r.recent3) : "–"} />

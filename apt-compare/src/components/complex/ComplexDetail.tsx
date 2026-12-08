@@ -1,5 +1,4 @@
 "use client";
-import { ComplexFacts } from "./ComplexFacts";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -32,6 +31,13 @@ import { ListingPanel } from "./ListingPanel";
 import { ComplexInsights } from "@/components/insights/ComplexInsights";
 import { useManualListings } from "@/providers/listings/manual";
 import { PriceChart } from "./PriceChart";
+import { ComplexFacts } from "./ComplexFacts";
+import { NeighborhoodSection } from "./NeighborhoodSection";
+import { RecordBadge } from "./RecordBadge";
+import { makeSeen, newTradesSince } from "@/domain/seen-trades";
+import { recordInfo } from "@/domain/metrics/neighborhood";
+import type { TradeDeal } from "@/domain/types";
+import { useSeenTrades } from "@/store/seen-trades";
 
 const PERIODS = [1, 3, 5] as const;
 type Period = (typeof PERIODS)[number];
@@ -114,6 +120,18 @@ export function ComplexDetail({ id }: { id: string }) {
   const [meta, setMeta] = useComplexMeta(id);
   const listings = useManualListings(id);
 
+  // 지난 방문 이후 새 실거래: 처음 불러온 순간 한 번만 비교하고, 지금 본 거래를 기록
+  const { all: seenAll, mark } = useSeenTrades();
+  const [fresh, setFresh] = useState<{ trades: TradeDeal[]; since?: string } | null>(null);
+  useEffect(() => {
+    if (!data || fresh) return;
+    const prev = seenAll[id];
+    setFresh({ trades: newTradesSince(data.trades, prev), since: prev?.at });
+    mark(id, makeSeen(data.trades));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, id]);
+  const record = useMemo(() => (data ? recordInfo(data.trades, areaKey) : null), [data, areaKey]);
+
   const view = useMemo(() => {
     if (!data) return null;
     const months = data.months.slice(-period * 12);
@@ -175,6 +193,22 @@ export function ComplexDetail({ id }: { id: string }) {
         </div>
       </header>
 
+      {fresh && fresh.trades.length > 0 && (
+        <div className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm text-blue-900 ring-1 ring-blue-200">
+          <p className="font-semibold">
+            지난 방문({fresh.since ? fresh.since.slice(5, 10).replace("-", ".") : ""}) 이후 새 실거래 {fresh.trades.length}건
+          </p>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {fresh.trades.slice(0, 5).map((t) => (
+              <li key={`${t.date}${t.price}${t.floor}`}>
+                {t.date.slice(2).replaceAll("-", ".")} · {t.areaKey}㎡ · {t.floor}층 · <b>{formatManwon(t.price)}</b>
+              </li>
+            ))}
+            {fresh.trades.length > 5 && <li>외 {fresh.trades.length - 5}건</li>}
+          </ul>
+        </div>
+      )}
+
       {/* 평형 선택 */}
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="radiogroup" aria-label="평형 선택">
         {complex.areas.map((a) => (
@@ -194,7 +228,11 @@ export function ComplexDetail({ id }: { id: string }) {
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Kpi
           label="최근 실거래가"
-          value={formatManwon(view.latestTrade?.price)}
+          value={
+            <>
+              {formatManwon(view.latestTrade?.price)} <RecordBadge record={record} />
+            </>
+          }
           sub={view.latestTrade ? `${view.latestTrade.date.slice(2).replaceAll("-", ".")} · ${view.latestTrade.floor}층` : "거래 없음"}
           formula="해당 평형의 가장 최근 매매 계약 1건 (해제 거래 제외)"
         />
@@ -219,7 +257,10 @@ export function ComplexDetail({ id }: { id: string }) {
       </section>
 
       {/* 단지 정보: 용적률·주차·교통 */}
-      <ComplexFacts info={data!.info} />
+      <ComplexFacts info={data!.info} households={meta.households ?? complex.households} />
+
+      {/* 동네 비교: 같은 동·구 순위, 비슷한 단지 */}
+      <NeighborhoodSection data={data!} area={area} />
 
       {/* 시세 차트 */}
       <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">

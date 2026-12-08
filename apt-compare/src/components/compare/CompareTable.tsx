@@ -14,6 +14,8 @@ import { ASKING_GAP_FORMULA, JEONSE_FORMULA, PEAK_FORMULA } from "@/domain/metri
 import { formatPercent } from "@/domain/format";
 import { Delta } from "@/components/ui/Delta";
 import { extraOf, FAR_FORMULA, farLevel, PARKING_FORMULA } from "@/components/complex/ComplexFacts";
+import { RecordBadge } from "@/components/complex/RecordBadge";
+import { LAND_SHARE_FORMULA, landShare, recordInfo } from "@/domain/metrics/neighborhood";
 
 export interface TableColumn {
   id: string;
@@ -46,7 +48,7 @@ export function CompareTable({
         const d = c.state?.status === "ok" ? latestTrade(c.state.data.trades, c.area?.key) : undefined;
         return d ? (
           <>
-            <b>{formatManwon(d.price)}</b>
+            <b>{formatManwon(d.price)}</b> {c.state?.status === "ok" && <RecordBadge short record={recordInfo(c.state.data.trades, c.area?.key)} />}
             <div className="text-[11px] text-slate-500">
               {d.date.slice(2).replaceAll("-", ".")} · {d.floor}층
             </div>
@@ -121,6 +123,21 @@ export function CompareTable({
               {b.bcr != null ? ` · 건폐율 ${b.bcr}%` : ""}
             </div>
           </>
+        );
+      },
+    },
+    {
+      label: "세대당 대지지분",
+      formula: LAND_SHARE_FORMULA,
+      cell: (c) => {
+        const b = extraOf(c.state?.status === "ok" ? c.state.data.info : undefined)?.building;
+        const v = landShare(b?.status === "ok" ? b.siteArea : undefined, c.households);
+        return v ? (
+          <>
+            {v}㎡<div className="text-[11px] text-slate-500">약 {(v / 3.305785).toFixed(1)}평</div>
+          </>
+        ) : (
+          "-"
         );
       },
     },

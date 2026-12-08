@@ -3,6 +3,7 @@ import type { ComplexExtra, ComplexInfo } from "@/domain/api";
 /** 비교 화면 등에서 쓰는 부가정보 꺼내기 */
 export const extraOf = (info?: ComplexInfo): ComplexExtra | undefined => (info?.status === "ok" ? info.extra : undefined);
 import { FormulaTip } from "@/components/ui/FormulaTip";
+import { LAND_SHARE_FORMULA, landShare } from "@/domain/metrics/neighborhood";
 
 export const FAR_FORMULA =
   "용적률 = 지상층 연면적 ÷ 대지면적 × 100. 높을수록 땅에 비해 건물이 빽빽하다는 뜻으로, 재건축 때 늘릴 여지가 적어요 (서울 3종 일반주거 법정 상한 300%). 건폐율 = 건축면적 ÷ 대지면적 × 100, 낮을수록 동 간 간격·조경이 넉넉해요. 출처: 건축물대장.";
@@ -11,7 +12,7 @@ export const PARKING_FORMULA = "세대당 주차 = (지상 + 지하 주차면 �
 const sqmLabel = (v: number) => `${Math.round(v).toLocaleString()}㎡ (${Math.round(v / 3.305785).toLocaleString()}평)`;
 
 /** 단지 상세: 용적률·주차·교통 등 부가정보 */
-export function ComplexFacts({ info }: { info?: ComplexInfo }) {
+export function ComplexFacts({ info, households }: { info?: ComplexInfo; households?: number }) {
   if (!info || info.status !== "ok" || !info.extra) return null;
   const e = info.extra;
   const b = e.building;
@@ -19,6 +20,8 @@ export function ComplexFacts({ info }: { info?: ComplexInfo }) {
   const items: { label: string; value: React.ReactNode; sub?: string; formula?: string }[] = [];
   if (b?.status === "ok") {
     items.push({ label: "용적률", value: b.far != null ? `${b.far}%` : "-", sub: farLevel(b.far), formula: FAR_FORMULA });
+    const share = landShare(b.siteArea, households ?? info.households);
+    if (share) items.push({ label: "세대당 대지지분", value: `${share}㎡`, sub: `약 ${(share / 3.305785).toFixed(1)}평`, formula: LAND_SHARE_FORMULA });
     items.push({ label: "건폐율", value: b.bcr != null ? `${b.bcr}%` : "-", sub: b.siteArea ? `대지 ${sqmLabel(b.siteArea)}` : undefined, formula: FAR_FORMULA });
   }
   if (e.parking)

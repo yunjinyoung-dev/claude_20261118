@@ -1,3 +1,4 @@
+import type { Peer } from "./metrics/neighborhood";
 /** Route Handler ↔ 화면 사이 응답 형식 (서버·클라이언트 공용) */
 import type { Complex, Region, RentDeal, TradeDeal, YearMonth } from "./types";
 
@@ -115,4 +116,6 @@ export interface ComplexDetailResponse {
   /** 일부 월 조회 실패 등 */
   warnings: string[];
   fetchedAt: string;
+  /** 같은 시군구 단지들의 최근 12개월 면적구간별 시세 (동네 비교·비슷한 단지) */
+  peers?: Peer[];
 }
