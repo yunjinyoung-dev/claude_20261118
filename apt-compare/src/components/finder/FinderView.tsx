@@ -177,7 +177,7 @@ export function FinderView({ regions }: { regions: Region[] }) {
           />
         </ChipGroup>
         <ChipGroup title="평형" hint="공급면적 기준 추정 (전용 59㎡ ≈ 24평형, 84㎡ ≈ 34평형)" ranges={PYEONG_RANGES} selected={q.pyeong} onToggle={(k) => toggle("pyeong", k)} />
-        <ChipGroup title="세대수" hint="건축물대장 기준" ranges={HOUSEHOLD_RANGES} selected={q.households} onToggle={(k) => toggle("households", k)}>
+        <ChipGroup title="세대수" hint="건축물대장 기준 · 여러 필지에 걸친 단지는 일부만 잡힐 수 있음" ranges={HOUSEHOLD_RANGES} selected={q.households} onToggle={(k) => toggle("households", k)}>
           {q.households.length > 0 && (
             <label className="flex items-center gap-1 text-xs text-slate-600">
               <input type="checkbox" checked={q.includeUnknownHouseholds} onChange={(e) => update({ includeUnknownHouseholds: e.target.checked })} />

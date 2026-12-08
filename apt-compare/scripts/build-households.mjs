@@ -81,6 +81,7 @@ async function singleTitle(sigunguCd, bjdongCd, k) {
 }
 
 // 법정동별로 단지 묶기
+const countOf = new Map(index.items.map((r) => [r[0], r[4]]));
 const byDong = new Map();
 for (const row of index.items) {
   const [id, , , , , , , jibun] = row;
@@ -91,42 +92,59 @@ for (const row of index.items) {
   byDong.set(dk, [...(byDong.get(dk) ?? []), { id, k }]);
 }
 
-// 동 1개짜리 단지 개별 조회 상한 (일일 호출 한도 대비). 캐시에 있는 건 세지 않음
-let singleBudget = Number(process.env.SINGLE_LIMIT ?? 3000);
 const dongs = [...byDong.entries()];
 console.log(`법정동 ${dongs.length}곳, 단지 ${dongs.reduce((s, [, v]) => s + v.length, 0)}곳`);
 const outFile = new URL("src/data/complex-households.json", root);
 const result = existsSync(outFile) ? JSON.parse(readFileSync(outFile, "utf8")).items : {};
-let done = 0;
 let fatal = null;
 const failed = [];
+const save = () => writeFileSync(outFile, JSON.stringify({ builtAt: new Date().toISOString(), items: result }));
 
-async function worker() {
+/* 1) 법정동별 총괄표제부 (여러 동 단지) */
+let done = 0;
+const missing = [];
+async function recapWorker() {
   while (dongs.length && !fatal) {
     const [dk, list] = dongs.shift();
     const [sgg, umd] = dk.split("-");
     try {
       const recap = await dongRecap(sgg, umd);
       for (const c of list) {
-        let hh = recap[c.k];
-        if (!hh) {
-          const cached = existsSync(new URL(`t-${sgg}-${umd}-${c.k}.json`, CACHE));
-          if (cached || singleBudget-- > 0) hh = await singleTitle(sgg, umd, c.k);
-        }
-        if (hh) result[c.id] = hh;
+        if (recap[c.k]) result[c.id] = recap[c.k];
+        else if (!result[c.id]) missing.push({ ...c, sgg, umd });
       }
     } catch (e) {
       if (/SERVICE_KEY|^2[02]:|^3\d:/.test(e.message)) fatal = e;
       failed.push(`${dk}: ${e.message}`);
     }
-    if (++done % 100 === 0) {
-      console.log(`${done}곳 완료, 세대수 ${Object.keys(result).length}곳`);
-      writeFileSync(outFile, JSON.stringify({ builtAt: new Date().toISOString(), items: result }));
+    if (++done % 200 === 0) {
+      console.log(`법정동 ${done}곳 완료, 세대수 ${Object.keys(result).length}곳`);
+      save();
     }
   }
 }
-await Promise.all(Array.from({ length: 4 }, worker));
-writeFileSync(outFile, JSON.stringify({ builtAt: new Date().toISOString(), items: result }));
-console.log(`완료: 세대수 ${Object.keys(result).length}곳 / ${index.items.length}곳, 실패 ${failed.length}건`);
+await Promise.all(Array.from({ length: 4 }, recapWorker));
+
+/* 2) 총괄표제부가 없는 단지: 지번별 표제부 — 거래 많은 단지부터, 하루 SINGLE_LIMIT건 (캐시는 세지 않음) */
+let budget = Number(process.env.SINGLE_LIMIT ?? 3000);
+missing.sort((a, b) => (countOf.get(b.id) ?? 0) - (countOf.get(a.id) ?? 0));
+console.log(`총괄표제부에 없는 단지 ${missing.length}곳 → 거래 많은 순으로 최대 ${budget}건 조회`);
+async function singleWorker() {
+  while (missing.length && !fatal) {
+    const c = missing.shift();
+    const cached = existsSync(new URL(`t-${c.sgg}-${c.umd}-${c.k}.json`, CACHE));
+    if (!cached && budget-- <= 0) continue;
+    try {
+      const hh = await singleTitle(c.sgg, c.umd, c.k);
+      if (hh) result[c.id] = hh;
+    } catch (e) {
+      if (/SERVICE_KEY|^2[02]:|^3\d:/.test(e.message)) fatal = e;
+      failed.push(`${c.id}: ${e.message}`);
+    }
+  }
+}
+await Promise.all(Array.from({ length: 4 }, singleWorker));
+save();
+console.log(`완료: 세대수 ${Object.keys(result).length}곳 / ${index.items.length}곳, 실패 ${failed.length}건, 남은 미확인 ${Math.max(0, missing.length)}곳`);
 if (fatal) console.error("중단:", fatal.message);
 if (failed.length) console.log(failed.slice(0, 10).join("\n"));
