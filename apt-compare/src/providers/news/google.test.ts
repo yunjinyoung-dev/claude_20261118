@@ -12,3 +12,13 @@ describe("구글 뉴스 RSS", () => {
     expect(a).toMatchObject({ title: "11월 서울 아파트 매매 상승거래 비중 절반 아래로", press: "연합뉴스", url: "https://news.google.com/rss/articles/ABC?oc=5", publishedAt: "2026-12-07T00:23:20.000Z", matchedKeywords: ["아파트 매매"], summary: "" });
   });
 });
+
+import { trimTitleTail } from "./google";
+describe("trimTitleTail", () => {
+  it("뒤에 붙은 사이트 문구를 떼어낸다", () => {
+    expect(trimTitleTail("카드사마저 뚫렸다…금융권 전방위 해킹에 '비상' | 연합뉴스 - 연합뉴스 | 내 손 안의")).toBe("카드사마저 뚫렸다…금융권 전방위 해킹에 '비상'");
+  });
+  it("앞부분이 짧으면 그대로 둔다", () => {
+    expect(trimTitleTail("[속보] | 금리 동결")).toBe("[속보] | 금리 동결");
+  });
+});

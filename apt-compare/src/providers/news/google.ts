@@ -37,6 +37,7 @@ export function parseGoogleNews(xml: string, keyword: string): NewsArticle[] {
     // 제목 끝의 " - 언론사" 제거
     let title = stripHtml(tag(block, "title"));
     if (title.endsWith(` - ${press}`)) title = title.slice(0, -(press.length + 3));
+    title = trimTitleTail(title);
     const link = stripHtml(tag(block, "link"));
     const date = new Date(stripHtml(tag(block, "pubDate")));
     if (!title || !link || Number.isNaN(date.getTime())) continue;
@@ -54,4 +55,14 @@ export function parseGoogleNews(xml: string, keyword: string): NewsArticle[] {
     });
   }
   return out;
+}
+
+/** "기사 제목 | 연합뉴스 - 내 손 안의 …" 처럼 뒤에 붙은 사이트 문구를 떼어낸다 (앞부분이 충분히 길 때만) */
+export function trimTitleTail(title: string): string {
+  let t = title;
+  for (const sep of [" | ", " ｜ ", " :: "]) {
+    const i = t.indexOf(sep);
+    if (i >= 12) t = t.slice(0, i);
+  }
+  return t.trim();
 }

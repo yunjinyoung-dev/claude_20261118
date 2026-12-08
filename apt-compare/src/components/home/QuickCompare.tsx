@@ -11,6 +11,7 @@ import { useAllComplexMeta } from "@/store/complex-meta";
 import { addToBasket, useCompareBasket, type BasketItem } from "@/store/compare";
 import { useRecentComplexes } from "@/store/recent";
 import { Delta } from "@/components/ui/Delta";
+import { FormulaTip } from "@/components/ui/FormulaTip";
 import { toast } from "@/components/ui/Toast";
 import { extraOf } from "@/components/complex/ComplexFacts";
 import { RecordBadge } from "@/components/complex/RecordBadge";
@@ -45,6 +46,7 @@ export function QuickCompare() {
   const meta = useAllComplexMeta();
   const [area, setArea] = useState(85);
   const [mounted, setMounted] = useState(false);
+  const [more, setMore] = useState(false);
   useEffect(() => setMounted(true), []);
 
   const ids = useMemo(() => items.map((i) => i.id), [items]);
@@ -112,10 +114,11 @@ export function QuickCompare() {
   if (!mounted) return <section className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />;
 
   return (
-    <section aria-labelledby="qc-title" className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+    <section aria-labelledby="qc-title" className="space-y-2.5 rounded-2xl bg-white p-3 ring-1 ring-slate-200">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="qc-title" className="text-lg font-bold">
-          단지 비교 <span className="text-sm font-normal text-slate-500">{items.length}/{COMPARE_LIMIT}</span>
+        <h2 id="qc-title" className="text-base font-bold">
+          단지 비교 <span className="text-xs font-normal text-slate-500">{items.length}/{COMPARE_LIMIT}</span>
+          <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월, 1년 전 대비는 최근 3개월 중간값 기준." />
         </h2>
         <div className="flex gap-1 text-xs" role="radiogroup" aria-label="비교 평형">
           {COMMON_AREAS.map((a) => (
@@ -124,7 +127,7 @@ export function QuickCompare() {
               role="radio"
               aria-checked={area === a.key}
               onClick={() => setArea(a.key)}
-              className={`rounded-full px-2.5 py-1 ring-1 ${area === a.key ? "bg-blue-600 text-white ring-blue-600" : "bg-white ring-slate-300 hover:bg-slate-100"}`}
+              className={`rounded-full px-2 py-0.5 ring-1 ${area === a.key ? "bg-blue-600 text-white ring-blue-600" : "bg-white ring-slate-300 hover:bg-slate-100"}`}
             >
               {a.label.split(" ")[0]}
             </button>
@@ -132,16 +135,16 @@ export function QuickCompare() {
         </div>
       </div>
 
-      <ul className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
+      <ul className="-mx-3 flex snap-x gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
         {rows.map((r) => (
-          <li key={r.item.id} className="relative w-[calc(50%-4px)] min-w-40 shrink-0 snap-start rounded-xl bg-slate-50 p-3 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
+          <li key={r.item.id} className="relative w-[calc(50%-4px)] min-w-40 shrink-0 snap-start rounded-xl bg-slate-50 p-2.5 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
             <button onClick={() => remove(r.item.id)} aria-label={`${r.item.name ?? r.item.id} 빼기`} className="absolute top-1.5 right-1.5 rounded px-1 text-slate-300 hover:bg-slate-200 hover:text-slate-600">
               ✕
             </button>
             <Link href={`/complex/${encodeURIComponent(r.item.id)}`} className="block pr-5 hover:underline">
-              <p className="truncate font-semibold">{r.state?.status === "ok" ? r.state.data.complex.name : (r.item.name ?? r.item.id)}</p>
+              <p className="truncate text-sm font-semibold">{r.state?.status === "ok" ? r.state.data.complex.name : (r.item.name ?? r.item.id)}</p>
             </Link>
-            <p className="truncate text-xs text-slate-500">
+            <p className="truncate text-[11px] text-slate-500">
               {r.item.regionLabel} {r.item.umdNm}
               {r.areaKey ? ` · ${r.areaKey}㎡` : ""}
             </p>
@@ -164,19 +167,19 @@ export function QuickCompare() {
                     새 거래 {r.fresh}건
                   </Link>
                 ) : null}
-                <p className="mt-2 text-lg leading-tight font-bold sm:text-xl">
+                <p className="mt-1.5 text-base leading-tight font-bold sm:text-lg">
                   {r.latest ? formatManwon(r.latest.price) : "거래 없음"} <RecordBadge short record={r.record} />
                 </p>
                 <p className="text-[11px] text-slate-500">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
-                <dl className="mt-2 space-y-1 text-xs">
-                  <Metric label="3개월 중간값" value={r.recent3 != null ? formatManwon(r.recent3) : "–"} />
+                <dl className="mt-1.5 space-y-0.5 text-[11px]">
                   <Metric label="평당가" value={r.pyeong != null ? formatManwon(r.pyeong) : "–"} badge={bestPyeong === r.item.id ? "최저" : undefined} />
                   <Metric label="1년 전 대비" value={r.yoy != null ? <Delta ratio={r.yoy} /> : "–"} badge={bestYoy === r.item.id ? "최고" : undefined} />
                   <Metric label="연식" value={r.age != null ? `${r.age}년차` : "–"} badge={newest === r.item.id ? "가장 새것" : undefined} />
                   <Metric label="세대수" value={r.households ? `${r.households.toLocaleString()}세대` : "–"} />
-                  <Metric label="세대당 주차" value={r.parking != null ? `${r.parking.toFixed(2)}대` : "–"} badge={bestParking === r.item.id ? "최고" : undefined} />
-                  {r.far != null && <Metric label="용적률" value={`${r.far}%`} badge={lowFar === r.item.id ? "최저" : undefined} />}
-                  {r.subway && <Metric label="지하철" value={<span className="truncate">{r.subway}</span>} />}
+                  {more && <Metric label="3개월 중간값" value={r.recent3 != null ? formatManwon(r.recent3) : "–"} />}
+                  {more && <Metric label="세대당 주차" value={r.parking != null ? `${r.parking.toFixed(2)}대` : "–"} badge={bestParking === r.item.id ? "최고" : undefined} />}
+                  {more && r.far != null && <Metric label="용적률" value={`${r.far}%`} badge={lowFar === r.item.id ? "최저" : undefined} />}
+                  {more && r.subway && <Metric label="지하철" value={<span className="truncate">{r.subway}</span>} />}
                 </dl>
               </>
             )}
@@ -186,9 +189,9 @@ export function QuickCompare() {
           <li className="w-[calc(50%-4px)] min-w-40 shrink-0 snap-start sm:w-auto">
             <button
               onClick={focusSearch}
-              className="flex h-full min-h-32 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-3 text-sm text-slate-500 hover:border-blue-400 hover:text-blue-600"
+              className="flex h-full min-h-24 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-2.5 text-xs text-slate-500 hover:border-blue-400 hover:text-blue-600"
             >
-              <span className="text-2xl leading-none">＋</span>
+              <span className="text-xl leading-none">＋</span>
               {items.length === 0 ? "비교할 단지 담기" : items.length === 1 ? "하나 더 담으면 나란히 비교돼요" : "단지 추가"}
             </button>
           </li>
@@ -208,18 +211,20 @@ export function QuickCompare() {
 
       {items.length > 0 && (
         <div className="flex items-center gap-2">
+          <button onClick={() => setMore((m) => !m)} aria-expanded={more} className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
+            {more ? "항목 접기" : "항목 더보기"}
+          </button>
           <Link
             href={compareHref}
-            className={`flex-1 rounded-xl py-2.5 text-center font-semibold ${items.length >= 2 ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-slate-100 text-slate-500"}`}
+            className={`flex-1 rounded-lg py-1.5 text-center text-sm font-semibold ${items.length >= 2 ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-slate-100 text-slate-500"}`}
           >
-            차트·인사이트로 자세히 비교 →
+            자세히 비교 →
           </Link>
           <button onClick={clear} className="shrink-0 px-2 text-xs text-slate-500 hover:text-slate-800">
             비우기
           </button>
         </div>
       )}
-      <p className="text-[11px] text-slate-400">단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월, 1년 전 대비는 최근 3개월 중간값 기준.</p>
     </section>
   );
 }

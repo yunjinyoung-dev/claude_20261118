@@ -198,8 +198,9 @@ export function buildDigest(
   let pool = (word ? searched.filter((a) => a.title.includes(word)) : searched).map(withInterest);
   if (category) pool = pool.filter((a) => a.categories.includes(category));
   const focused = Boolean(match || category);
-  // 관심지역 기사(최신 5건)를 먼저, 나머지는 최신순
-  const interestFirst = pool.filter((a) => a.interest).slice(0, 5);
+  // 관심지역 기사는 최근 12시간 안의 것만 최대 3건 맨 위로 (오래된 기사가 위에 박혀 있지 않게), 나머지는 최신순
+  const pinFrom = now.getTime() - 12 * 3600_000;
+  const interestFirst = pool.filter((a) => a.interest && new Date(a.publishedAt).getTime() >= pinFrom).slice(0, 3);
   const ids = new Set(interestFirst.map((a) => a.id));
   const rest = pool.filter((a) => !ids.has(a.id));
   // 탭마다 기사가 충분하도록: 전체 최신 limit건 + 카테고리별 최신 30건 (최신순 유지)
