@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { QuickCompare } from "@/components/home/QuickCompare";
 import { RecentComplexes } from "@/components/home/RecentComplexes";
 import { NewsSection } from "@/components/news/NewsSection";
@@ -20,6 +21,16 @@ export default function Home() {
       <section aria-label="단지 검색" className="space-y-2">
         <p className="text-sm text-slate-500">단지를 검색해 <b className="text-slate-700">+ 비교</b>를 누르면 위 비교에 바로 들어가요.</p>
         <ComplexSearch />
+        <Link
+          href="/finder"
+          className="flex items-center justify-between rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-blue-400"
+        >
+          <span>
+            <span className="font-semibold">🔎 조건으로 아파트 찾기</span>
+            <span className="block text-xs text-slate-500">구·시 단위로 가격대·평형·세대수·연식을 골라 한 번에</span>
+          </span>
+          <span className="text-blue-600">→</span>
+        </Link>
       </section>
       <NewsSection />
       <RecentComplexes />
