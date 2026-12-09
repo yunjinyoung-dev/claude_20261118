@@ -58,7 +58,10 @@ export class YahooMarketProvider {
     const m = r?.meta;
     const value = Number(m?.regularMarketPrice);
     // 금리처럼 previousClose가 비어 있으면 일봉에서 직전 거래일 종가를 찾는다
-    const prev = Number(m?.previousClose ?? (await this.dailyPrev(d.symbol, value)) ?? m?.chartPreviousClose);
+    // previousClose가 비었거나, 장 시작 전이라 이미 "오늘의 전일 = 현재가"로 넘어가 버렸으면
+    // 일봉에서 마지막 거래일의 직전 종가를 찾아 어제 하루 변동을 보여 준다
+    let prev = Number(m?.previousClose);
+    if (!Number.isFinite(prev) || prev === value) prev = Number((await this.dailyPrev(d.symbol, value)) ?? m?.chartPreviousClose);
     if (!Number.isFinite(value)) throw new Error("값 없음");
     // 엔화는 1엔당 원 → 100엔당 원으로
     const k = d.key === "jpykrw" ? 100 : 1;
