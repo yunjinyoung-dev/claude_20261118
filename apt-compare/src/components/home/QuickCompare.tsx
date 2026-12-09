@@ -111,23 +111,52 @@ export function QuickCompare() {
   };
   const compareHref = `/compare?c=${encodeURIComponent(serializeEntries(items))}&area=${area}`;
 
-  if (!mounted) return <section className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />;
+  if (!mounted) return <section className="h-28 animate-pulse rounded-2xl bg-white" />;
+
+  // 비어 있으면 한 장짜리 안내 카드만
+  if (items.length === 0) {
+    return (
+      <section aria-labelledby="qc-title" className="space-y-2.5">
+        <h2 id="qc-title" className="text-lg font-bold">
+          단지 비교
+        </h2>
+        <div className="space-y-3 rounded-2xl bg-white p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-slate-600">단지를 2곳 이상 담으면 같은 평형으로 나란히 비교해요.</p>
+            <button onClick={focusSearch} className="shrink-0 rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100">
+              ＋ 담기
+            </button>
+          </div>
+          {addable.length > 0 && (
+            <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 text-xs">
+              <span className="shrink-0 text-slate-400">최근 본</span>
+              {addable.map((r) => (
+                <button key={r.id} onClick={() => addRecent(r)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 hover:bg-blue-50 hover:text-blue-700">
+                  + {r.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
-    <section aria-labelledby="qc-title" className="space-y-2.5 rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+    <section aria-labelledby="qc-title" className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="qc-title" className="text-base font-bold">
-          단지 비교 <span className="text-xs font-normal text-slate-500">{items.length}/{COMPARE_LIMIT}</span>
+        <h2 id="qc-title" className="text-lg font-bold">
+          단지 비교 <span className="text-sm font-normal text-slate-400">{items.length}/{COMPARE_LIMIT}</span>
           <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월, 1년 전 대비는 최근 3개월 중간값 기준." />
         </h2>
-        <div className="flex gap-1 text-xs" role="radiogroup" aria-label="비교 평형">
+        <div className="flex gap-0.5 text-xs" role="radiogroup" aria-label="비교 평형">
           {COMMON_AREAS.map((a) => (
             <button
               key={a.key}
               role="radio"
               aria-checked={area === a.key}
               onClick={() => setArea(a.key)}
-              className={`rounded-full px-2 py-0.5 ring-1 ${area === a.key ? "bg-blue-600 text-white ring-blue-600" : "bg-white ring-slate-300 hover:bg-slate-100"}`}
+              className={`rounded-full px-2.5 py-1 ${area === a.key ? "bg-slate-900 font-semibold text-white" : "text-slate-500 hover:bg-white"}`}
             >
               {a.label.split(" ")[0]}
             </button>
@@ -135,14 +164,16 @@ export function QuickCompare() {
         </div>
       </div>
 
-      <ul className="-mx-3 flex snap-x gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
+      <ul className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-5">
         {rows.map((r) => (
-          <li key={r.item.id} className="relative w-[calc(50%-4px)] min-w-40 shrink-0 snap-start rounded-xl bg-slate-50 p-2.5 sm:w-auto" style={{ borderTop: `3px solid ${colorOf(r.item.color)}` }}>
-            <button onClick={() => remove(r.item.id)} aria-label={`${r.item.name ?? r.item.id} 빼기`} className="absolute top-1.5 right-1.5 rounded px-1 text-slate-300 hover:bg-slate-200 hover:text-slate-600">
+          <li key={r.item.id} className="relative w-[calc(50%-4px)] min-w-40 shrink-0 snap-start rounded-2xl bg-white p-3 sm:w-auto">
+            <button onClick={() => remove(r.item.id)} aria-label={`${r.item.name ?? r.item.id} 빼기`} className="absolute top-2 right-2 rounded px-1 text-slate-300 hover:bg-slate-100 hover:text-slate-600">
               ✕
             </button>
             <Link href={`/complex/${encodeURIComponent(r.item.id)}`} className="block pr-5 hover:underline">
-              <p className="truncate text-sm font-semibold">{r.state?.status === "ok" ? r.state.data.complex.name : (r.item.name ?? r.item.id)}</p>
+              <p className="flex items-center gap-1.5 truncate text-sm font-semibold">
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(r.item.color) }} aria-hidden />
+                {r.state?.status === "ok" ? r.state.data.complex.name : (r.item.name ?? r.item.id)}</p>
             </Link>
             <p className="truncate text-[11px] text-slate-500">
               {r.item.regionLabel} {r.item.umdNm}
@@ -189,34 +220,34 @@ export function QuickCompare() {
           <li className="w-[calc(50%-4px)] min-w-40 shrink-0 snap-start sm:w-auto">
             <button
               onClick={focusSearch}
-              className="flex h-full min-h-24 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 p-2.5 text-xs text-slate-500 hover:border-blue-400 hover:text-blue-600"
+              className="flex h-full min-h-24 w-full flex-col items-center justify-center gap-1 rounded-2xl bg-white/60 p-2.5 text-xs text-slate-500 hover:bg-white hover:text-blue-600"
             >
               <span className="text-xl leading-none">＋</span>
-              {items.length === 0 ? "비교할 단지 담기" : items.length === 1 ? "하나 더 담으면 나란히 비교돼요" : "단지 추가"}
+              {items.length === 1 ? "하나 더 담으면 나란히 비교돼요" : "단지 추가"}
             </button>
           </li>
         )}
       </ul>
 
       {addable.length > 0 && items.length < COMPARE_LIMIT && (
-        <div className="flex items-center gap-2 overflow-x-auto text-xs">
-          <span className="shrink-0 text-slate-500">최근 본 단지</span>
+        <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 text-xs">
+          <span className="shrink-0 text-slate-400">최근 본</span>
           {addable.map((r) => (
-            <button key={r.id} onClick={() => addRecent(r)} className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 hover:bg-blue-50 hover:text-blue-700">
+            <button key={r.id} onClick={() => addRecent(r)} className="shrink-0 rounded-full bg-white px-2.5 py-1 text-slate-700 hover:bg-blue-50 hover:text-blue-700">
               + {r.name}
             </button>
           ))}
         </div>
       )}
 
-      {items.length > 0 && (
+      {(
         <div className="flex items-center gap-2">
-          <button onClick={() => setMore((m) => !m)} aria-expanded={more} className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50">
+          <button onClick={() => setMore((m) => !m)} aria-expanded={more} className="shrink-0 rounded-xl bg-white px-3 py-2.5 text-xs text-slate-600 hover:bg-slate-50">
             {more ? "항목 접기" : "항목 더보기"}
           </button>
           <Link
             href={compareHref}
-            className={`flex-1 rounded-lg py-1.5 text-center text-sm font-semibold ${items.length >= 2 ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-slate-100 text-slate-500"}`}
+            className={`flex-1 rounded-xl py-2.5 text-center text-sm font-semibold ${items.length >= 2 ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-white text-slate-400"}`}
           >
             자세히 비교 →
           </Link>

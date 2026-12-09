@@ -48,17 +48,24 @@ export function ComplexSearch() {
           e.preventDefault();
           run(q);
         }}
-        className="flex gap-2"
+        className="relative"
       >
+        <svg aria-hidden viewBox="0 0 24 24" className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
         <input
+          type="search"
+          enterKeyHint="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="단지명·주소 (예: 헬리오시티, 서초 래미안, 방화대로45길 32)"
+          placeholder="단지명이나 주소로 검색"
           id={SEARCH_INPUT_ID}
-          aria-label="단지 검색"
-          className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          aria-label="단지 검색 (예: 헬리오시티, 서초 래미안, 방화대로45길 32)"
+          title="예: 헬리오시티, 서초 래미안, 방화대로45길 32"
+          className="h-13 w-full rounded-2xl bg-white pr-20 pl-11 text-base shadow-[0_1px_3px_rgb(15_23_42/0.08)] outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/40"
         />
-        <button className="shrink-0 rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-700">검색</button>
+        <button className="absolute top-1/2 right-2 h-9 -translate-y-1/2 rounded-xl bg-blue-600 px-3.5 text-sm font-semibold text-white hover:bg-blue-700">검색</button>
       </form>
 
       {state.kind === "loading" && (
@@ -119,7 +126,7 @@ function Results({ data, onPickRegion }: { data: ComplexSearchResponse; onPickRe
           최근 12개월 동안 매매가 없는 단지는 검색되지 않습니다. 단지명을 줄이거나 도로명주소(예: 방화대로45길 32)로 검색해 보세요.
         </EmptyState>
       ) : (
-        <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white shadow-[0_1px_3px_rgb(15_23_42/0.08)]">
           {data.complexes.map((c) => (
             <li key={c.id} className="flex items-center gap-2 pr-3 hover:bg-slate-50">
               <Link href={`/complex/${encodeURIComponent(c.id)}`} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-4">

@@ -31,7 +31,7 @@ export function ThemeToggle() {
       }}
       aria-label={`화면 모드: ${LABEL[theme]} (눌러서 ${LABEL[next]}로 변경)`}
       title={`${LABEL[next]} 모드로 바꾸기`}
-      className="inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full bg-white px-2 text-xs text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100 sm:px-3"
+      className="inline-flex h-9 min-w-9 items-center justify-center gap-1 rounded-full bg-white px-2 text-xs text-slate-700 shadow-[0_1px_2px_rgb(15_23_42/0.06)] hover:bg-slate-100 sm:px-3"
     >
       <span aria-hidden>{ICON[theme]}</span>
       <span className="hidden sm:inline">{LABEL[theme]}</span>
