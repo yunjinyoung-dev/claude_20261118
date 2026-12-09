@@ -147,3 +147,11 @@ GitHub 연동으로 바꾸고 싶다면 아래 순서:
 5. 이후 그 브랜치에 push하면 자동으로 다시 배포됩니다.
 
 `vercel.json`에서 서버 함수 지역을 서울(`icn1`)로 고정했습니다 (국내 공공 API 응답 속도·접속 차단 대비).
+
+## 지수 띠 (한국투자증권 KIS Open API)
+
+- 키: `KIS_APP_KEY`, `KIS_APP_SECRET` (서버 환경변수만, `.env.local` / Vercel Environment Variables)
+- `src/providers/market/kis.ts`: 접근토큰(`/oauth2/tokenP`, 1분당 1회 발급 제한 → 12시간 단위로 데이터 캐시에 보관해 재사용),
+  국내 지수 `FHPUP02100000`(코스피 0001 · 코스닥 1001), 해외 지수·환율 `FHKST03030100`(SPX · COMP · .DJI · FX@KRW)
+- `src/server/market-service.ts`: 장중 15초 / 장 마감 5분 서버 캐시, `/api/market`
+- `src/components/home/IndexTicker.tsx`: 화면이 보일 때만 장중 15초마다 갱신. 키가 없으면 띠를 숨긴다
