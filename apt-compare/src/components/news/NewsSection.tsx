@@ -20,7 +20,8 @@ export function NewsSection() {
   const [q, setQ] = useState("");
   const [qInput, setQInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [stars, setStars] = useState<number | null>(null);
+  // 중요도 별 다중 선택 (기본: ★5·★4). 하나도 안 고르면 전체
+  const [stars, setStars] = useState<number[]>([5, 4]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [shown, setShown] = useState(LIST_PAGE);
@@ -68,7 +69,7 @@ export function NewsSection() {
   const articles = useMemo(
     () =>
       [...(data?.hot ?? data?.articles ?? [])]
-        .filter((a) => (tab === "all" || a.categories.includes(tab)) && (stars == null || a.importance?.stars === stars))
+        .filter((a) => (tab === "all" || a.categories.includes(tab)) && (stars.length === 0 || stars.includes(a.importance?.stars ?? 1)))
         .sort((x, y) => y.publishedAt.localeCompare(x.publishedAt)),
     [data, tab, stars],
   );
@@ -170,31 +171,42 @@ export function NewsSection() {
           </div>
 
           {/* 중요도 별 필터 */}
-          <div role="radiogroup" aria-label="중요도로 거르기" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <div role="group" aria-label="중요도로 거르기 (여러 개 선택)" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
             {[5, 4, 3, 2, 1].map((n) => (
               <button
                 key={n}
-                role="radio"
-                aria-checked={stars === n}
+                aria-pressed={stars.includes(n)}
                 aria-label={`별 ${n}개 기사만 (${starCounts[n]}건)`}
                 onClick={() => {
-                  setStars((s) => (s === n ? null : n));
+                  setStars((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n]));
                   setShown(LIST_PAGE);
                 }}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-sm leading-none tracking-[-1px] ring-1 ${
-                  stars === n ? "bg-slate-900 text-white ring-slate-900" : "bg-white text-slate-800 ring-slate-200 hover:bg-slate-100"
+                  stars.includes(n) ? "bg-slate-900 text-white ring-slate-900" : "bg-white text-slate-800 ring-slate-200 hover:bg-slate-100"
                 }`}
               >
                 {"★".repeat(n)}
               </button>
             ))}
+            {stars.length > 0 && (
+              <button
+                onClick={() => {
+                  setStars([]);
+                  setShown(LIST_PAGE);
+                }}
+                className="shrink-0 px-1 text-xs text-slate-500 underline-offset-2 hover:underline"
+              >
+                전체 보기
+              </button>
+            )}
             <FormulaTip label="중요도 기준" formula={`별이 많을수록 사회적으로 크게 다뤄지는 이슈예요(5개 만점). 왼쪽 색 막대: 빨강 ★5 · 주황 ★4 · 노랑 ★3 · 회색 ★1~2. ${IMPORTANCE_FORMULA}`} />
           </div>
 
           {data.warnings.length > 0 && <p className="text-xs text-amber-700">일부 출처를 불러오지 못했어요: {data.warnings.join(", ")}</p>}
 
           {articles.length === 0 ? (
-            <EmptyState title={q ? `'${q}'이(가) 들어간 기사가 없어요` : stars ? `별 ${stars}개 기사가 없어요` : "이 분류의 기사가 없어요"}>{q ? "최근 2일 동안 모은 기사 안에서만 찾아요. 다른 단어로 검색해 보세요." : null}</EmptyState>
+            <EmptyState title={q ? `'${q}'이(가) 들어간 기사가 없어요` : stars.length ? `선택한 별점(${[...stars].sort((a, b) => b - a).map((n) => `★${n}`).join("·")}) 기사가 없어요` : "이 분류의 기사가 없어요"}>
+              {stars.length ? "별 칩을 더 고르거나 '전체 보기'를 눌러 보세요." : q ? "최근 2일 동안 모은 기사 안에서만 찾아요. 다른 단어로 검색해 보세요." : null}</EmptyState>
           ) : (
             <NewsList busy={busy} articles={articles} shown={shown} now={now} onMore={() => setShown((n) => n + LIST_PAGE)} />
           )}
