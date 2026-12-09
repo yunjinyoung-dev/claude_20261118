@@ -17,7 +17,7 @@ export function InsightCard({
   children?: React.ReactNode;
 }) {
   return (
-    <div className={`rounded-xl bg-white p-4 ring-1 ring-slate-200 ${className}`}>
+    <div className={`rounded-2xl bg-white p-4 ${className}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-700">
           {title}

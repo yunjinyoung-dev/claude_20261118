@@ -14,7 +14,7 @@ import { useAllComplexMeta } from "@/store/complex-meta";
 import { useCompareBasket, type BasketItem } from "@/store/compare";
 import { ComplexSearch } from "@/components/search/ComplexSearch";
 import { SampleBanner } from "@/components/ui/SampleBanner";
-import { EmptyState, Notice } from "@/components/ui/States";
+import { EmptyState, Notice, Warnings } from "@/components/ui/States";
 import { toast } from "@/components/ui/Toast";
 import { CompareChart, type ChartSeries } from "./CompareChart";
 import { CompareTable, type TableColumn } from "./CompareTable";
@@ -140,27 +140,22 @@ export function CompareView() {
 
   return (
     <div className="space-y-5">
-      <Link href="/" className="inline-block text-sm text-slate-500 hover:text-slate-800">
-        ← 홈
-      </Link>
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold">
-          아파트 비교{" "}
-          <span className="text-base font-normal text-slate-500">
+      <header className="flex min-h-9 flex-wrap items-center justify-between gap-2 pr-12">
+        <h1 className="text-[22px] font-extrabold tracking-tight">
+          단지 비교{" "}
+          <span className="text-base font-normal text-slate-400">
             {items.length}/{COMPARE_LIMIT}
           </span>
         </h1>
         {items.length > 0 && (
-          <button onClick={share} className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium ring-1 ring-slate-300 hover:bg-slate-100">
+          <button onClick={share} className="rounded-full bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-100">
             🔗 링크 공유
           </button>
         )}
       </header>
 
       {anySample && <SampleBanner />}
-      {warnings.filter((w, i) => !w.startsWith("전세 정보") || warnings.findIndex((x) => x.startsWith("전세 정보")) === i).map((w) => (
-        <Notice key={w}>{w}</Notice>
-      ))}
+      <Warnings items={warnings} />
 
       {items.length === 0 ? (
         <EmptyState title="비교함이 비어 있어요">아래에서 단지를 검색해 &lsquo;+ 비교&rsquo;를 누르면 최대 5개까지 담을 수 있어요.</EmptyState>
@@ -191,7 +186,7 @@ export function CompareView() {
           )}
 
           {/* 차트 */}
-          <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+          <section className="rounded-2xl bg-white p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">실거래가 추이</h2>
               <div className="flex gap-2">
@@ -215,13 +210,13 @@ export function CompareView() {
           </section>
 
           {/* 인사이트 */}
-          <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+          <section className="rounded-2xl bg-white p-4">
             <h2 className="mb-3 font-semibold">인사이트</h2>
             <CompareInsights metrics={columns.map(columnMetrics).filter((m) => m != null)} />
           </section>
 
           {/* 표 */}
-          <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+          <section className="rounded-2xl bg-white p-4">
             <h2 className="mb-3 font-semibold">한눈에 비교</h2>
             <CompareTable
               columns={columns}

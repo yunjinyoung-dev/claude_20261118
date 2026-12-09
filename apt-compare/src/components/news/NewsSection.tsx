@@ -6,7 +6,7 @@ import { useInterestTerms } from "@/store/interest";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/States";
-import { HeadlineCard, NewsRow } from "./NewsCard";
+import { HeadlineCard, NewsRow, pickHeadlines } from "./NewsCard";
 import { IMPORTANCE_FORMULA } from "@/domain/news-importance";
 
 type TabKey = "all" | NewsCategory;
@@ -14,7 +14,7 @@ type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "
 
 const LIST_PAGE = 15;
 
-export function NewsSection() {
+export function NewsSection({ page = false }: { page?: boolean }) {
   const interest = useInterestTerms();
   const [tab, setTab] = useState<TabKey>("all");
   const [q, setQ] = useState("");
@@ -75,9 +75,8 @@ export function NewsSection() {
   );
   // 맨 위 "지금 가장 큰 소식": 전체 탭·검색 없음일 때, 24시간 안의 ★4 이상 상위 3개 (hot은 중요도순)
   const headlines = useMemo(() => {
-    if (tab !== "all" || q || !data?.hot) return [];
-    const since = now.getTime() - 24 * 3600_000;
-    return data.hot.filter((a) => (a.importance?.stars ?? 0) >= 4 && Date.parse(a.publishedAt) >= since).slice(0, 3);
+    if (tab !== "all" || q) return [];
+    return pickHeadlines(data?.hot, now);
   }, [data, tab, q, now]);
   const listed = useMemo(() => {
     const top = new Set(headlines.map((a) => a.id));
@@ -93,9 +92,15 @@ export function NewsSection() {
     <section aria-labelledby="news-title" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="news-title" className="text-lg font-bold">
-            뉴스
-          </h2>
+          {page ? (
+            <h1 id="news-title" className="text-[22px] font-extrabold tracking-tight">
+              뉴스
+            </h1>
+          ) : (
+            <h2 id="news-title" className="text-lg font-bold">
+              뉴스
+            </h2>
+          )}
           {data?.status === "ok" && <CountDelta today={data.todayCount} yesterday={data.yesterdayCount} />}
         </div>
         <button

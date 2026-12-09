@@ -77,3 +77,10 @@ export function HeadlineCard({ a, now, rank }: { a: NewsArticle; now: Date; rank
     </a>
   );
 }
+
+/** "지금 가장 큰 소식": 24시간 안의 ★4 이상 상위 3개 (hot은 이미 중요도순) */
+export function pickHeadlines(hot: NewsArticle[] | undefined, now: Date, n = 3): NewsArticle[] {
+  if (!hot) return [];
+  const since = now.getTime() - 24 * 3600_000;
+  return hot.filter((a) => (a.importance?.stars ?? 0) >= 4 && Date.parse(a.publishedAt) >= since).slice(0, n);
+}

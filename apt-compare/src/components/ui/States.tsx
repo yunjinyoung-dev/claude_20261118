@@ -21,5 +21,19 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 }
 
 export function Notice({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:px-4 sm:text-sm ring-1 ring-amber-200">{children}</div>;
+  return <div className="rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 sm:px-4 sm:text-sm">{children}</div>;
+}
+
+/** 서버 경고 목록: 늘 뜨는 '전세 정보 없음'류는 작은 회색 글씨로, 나머지는 안내 상자로 */
+export function Warnings({ items }: { items: string[] }) {
+  const rent = items.filter((w) => w.startsWith("전세 정보"));
+  const other = items.filter((w) => !w.startsWith("전세 정보"));
+  return (
+    <>
+      {other.map((w) => (
+        <Notice key={w}>{w}</Notice>
+      ))}
+      {rent[0] && <p className="text-[11px] text-slate-400">{rent[0]}</p>}
+    </>
+  );
 }

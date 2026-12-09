@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { CompareBar } from "@/components/compare/CompareBar";
+import { TabBar } from "@/components/ui/TabBar";
 import { ToastHost } from "@/components/ui/Toast";
 import { THEME_INIT_SCRIPT, ThemeToggle } from "@/components/ui/ThemeToggle";
 
@@ -29,14 +29,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-dvh bg-[#f2f4f6] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-slate-900">
-        {/* 아래 여백: 고정 비교함 바에 내용이 가리지 않도록 */}
+        {/* 아래 여백: 고정 탭 바에 내용이 가리지 않도록 */}
         <div className="relative mx-auto max-w-5xl px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6">
           <div className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-4 z-30 sm:right-6">
             <ThemeToggle />
           </div>
           {children}
         </div>
-        <CompareBar />
+        <TabBar />
         <ToastHost />
       </body>
     </html>

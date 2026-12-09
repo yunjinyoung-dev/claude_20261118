@@ -35,7 +35,7 @@ export function NeighborhoodSection({ data, area }: { data: ComplexDetailRespons
   const gu = c.region.sigungu;
 
   return (
-    <section className="space-y-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+    <section className="space-y-4 rounded-2xl bg-white p-4">
       <h2 className="font-semibold">
         동네 비교 <span className="text-xs font-normal text-slate-500">전용 {AREA_BAND_LABEL[band]} · 최근 12개월 평당가</span>
         <FormulaTip formula={NEIGHBORHOOD_FORMULA} />

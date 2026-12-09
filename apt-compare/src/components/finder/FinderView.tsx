@@ -103,15 +103,12 @@ export function FinderView({ regions }: { regions: Region[] }) {
 
   return (
     <div className="space-y-4">
-      <Link href="/" className="inline-block text-sm text-slate-500 hover:text-slate-800">
-        ← 홈
-      </Link>
-      <header>
-        <h1 className="text-xl font-bold">조건으로 아파트 찾기</h1>
+      <header className="pr-12">
+        <h1 className="flex min-h-9 items-center text-[22px] font-extrabold tracking-tight">조건으로 찾기</h1>
         <p className="text-sm text-slate-500">지역·가격대·평형·세대수·연식을 여러 개 골라 보세요. 같은 항목은 &lsquo;또는&rsquo;, 항목끼리는 &lsquo;그리고&rsquo;로 찾아요.</p>
       </header>
 
-      <section className="space-y-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <section className="space-y-4 rounded-2xl bg-white p-4">
         {/* 지역 */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -263,7 +260,7 @@ export function FinderView({ regions }: { regions: Region[] }) {
 function ResultCard({ h, basis }: { h: Hit; basis: FinderQuery["basis"] }) {
   const age = h.buildYear ? new Date().getFullYear() - h.buildYear : undefined;
   return (
-    <li className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
+    <li className="rounded-2xl bg-white p-3">
       <div className="flex items-start gap-2">
         <Link href={`/complex/${encodeURIComponent(h.id)}`} className="min-w-0 flex-1 hover:underline">
           <p className="truncate font-semibold">{h.name}</p>

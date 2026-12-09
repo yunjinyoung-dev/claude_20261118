@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { IndexTicker } from "@/components/home/IndexTicker";
 import { QuickCompare } from "@/components/home/QuickCompare";
 import { RecentComplexes } from "@/components/home/RecentComplexes";
-import { NewsSection } from "@/components/news/NewsSection";
+import { NewsHighlights } from "@/components/news/NewsHighlights";
 import { ComplexSearch } from "@/components/search/ComplexSearch";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { configStatus } from "@/server/env";
@@ -12,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * 홈 = "오늘 한눈에"
- * 검색(시작점) → 시장 한 줄 → 내 단지(비교·최근 본) → 주요 뉴스
+ * 검색(시작점) → 시장 한 줄 → 내 단지(비교·최근 본) → 지금 큰 소식 (전체 뉴스·비교·찾기는 아래 탭)
  */
 export default function Home() {
   const s = configStatus();
@@ -22,20 +21,14 @@ export default function Home() {
         <h1 className="text-[22px] font-extrabold tracking-tight">아파트 비교</h1>
       </header>
 
-      <section aria-label="단지 검색" className="space-y-2.5">
+      <section aria-label="단지 검색">
         <ComplexSearch />
-        <Link
-          href="/finder"
-          className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-[0_1px_2px_rgb(15_23_42/0.06)] hover:bg-slate-50"
-        >
-          조건으로 아파트 찾기 <span className="text-slate-400">›</span>
-        </Link>
       </section>
 
       <IndexTicker />
       <QuickCompare />
       <RecentComplexes />
-      <NewsSection />
+      <NewsHighlights />
 
       <footer className="flex items-center gap-1 pt-2 text-[11px] text-slate-400">
         <span>

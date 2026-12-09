@@ -46,7 +46,7 @@ export function ComplexFacts({ info, households }: { info?: ComplexInfo; househo
   const mixTotal = mix ? mix.le60 + mix.le85 + mix.le135 + mix.gt135 : 0;
 
   return (
-    <section className="space-y-3 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+    <section className="space-y-3 rounded-2xl bg-white p-4">
       <h2 className="font-semibold">
         단지 정보 <span className="text-xs font-normal text-slate-500">공동주택관리정보시스템·건축물대장</span>
       </h2>

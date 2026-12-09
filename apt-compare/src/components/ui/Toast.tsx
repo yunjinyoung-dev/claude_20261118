@@ -21,7 +21,7 @@ export function ToastHost() {
     return () => clearTimeout(t);
   }, [msg]);
   return (
-    <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4">
+    <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4">
       {msg && (
         <div key={msg.id} role="status" className="pointer-events-auto max-w-sm rounded-xl bg-slate-900/95 px-4 py-3 text-sm text-white shadow-lg">
           {msg.text}

@@ -24,7 +24,7 @@ import { Delta } from "@/components/ui/Delta";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { SampleBanner } from "@/components/ui/SampleBanner";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { ErrorState, Notice } from "@/components/ui/States";
+import { ErrorState, Warnings } from "@/components/ui/States";
 import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 import { DealTable } from "./DealTable";
 import { ListingPanel } from "./ListingPanel";
@@ -171,9 +171,7 @@ export function ComplexDetail({ id }: { id: string }) {
     <div className="space-y-4">
       <BackLink />
       {data!.source === "sample" && <SampleBanner />}
-      {data!.warnings.map((w) => (
-        <Notice key={w}>{w}</Notice>
-      ))}
+      <Warnings items={data!.warnings} />
 
       {/* 헤더 */}
       <header className="space-y-1">
@@ -263,7 +261,7 @@ export function ComplexDetail({ id }: { id: string }) {
       <NeighborhoodSection data={data!} area={area} />
 
       {/* 시세 차트 */}
-      <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <section className="rounded-2xl bg-white p-4">
         <div className="mb-3 flex items-start justify-between gap-2">
           <h2 className="font-semibold">
             실거래가 추이
@@ -290,7 +288,7 @@ export function ComplexDetail({ id }: { id: string }) {
       <ComplexInsights key={areaKey} data={data!} areaKey={areaKey} listings={listings} loadingLonger={loadingLonger} />
 
       {/* 매물 호가 */}
-      <section id="listings" className="scroll-mt-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <section id="listings" className="scroll-mt-4 rounded-2xl bg-white p-4">
         <h2 className="mb-3 font-semibold">
           현재 매물 호가 <span className="text-xs font-normal text-slate-500">{area ? `${area.key}㎡` : ""} · 붙여넣기·직접 입력</span>
         </h2>
@@ -308,7 +306,7 @@ export function ComplexDetail({ id }: { id: string }) {
       </section>
 
       {/* 거래 내역 */}
-      <section className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <section className="rounded-2xl bg-white p-4">
         <h2 className="mb-3 font-semibold">
           거래 내역 <span className="text-xs font-normal text-slate-500">{area ? `${area.key}㎡` : ""} · 최근 {period}년</span>
         </h2>
@@ -324,7 +322,7 @@ export function ComplexDetail({ id }: { id: string }) {
 
 function Kpi({ label, value, sub, formula }: { label: string; value: React.ReactNode; sub?: string; formula: string }) {
   return (
-    <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
+    <div className="rounded-2xl bg-white p-3">
       <p className="text-xs text-slate-500">
         {label}
         <FormulaTip formula={formula} />
