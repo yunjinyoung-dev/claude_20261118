@@ -148,7 +148,9 @@ GitHub 연동으로 바꾸고 싶다면 아래 순서:
 
 `vercel.json`에서 서버 함수 지역을 서울(`icn1`)로 고정했습니다 (국내 공공 API 응답 속도·접속 차단 대비).
 
-## 지수 띠 (토스증권 Open API 우선, 한국투자증권 KIS 대체)
+## 지수 띠 (한국투자증권 KIS 우선, 토스증권은 고정 IP 환경용)
+
+- 토스증권은 허용 IP 등록이 필수라 Vercel(나가는 IP가 바뀜)에서는 `ip-not-allowed`로 막힌다. KIS 키가 있으면 KIS를 쓴다.
 
 - 토스증권: `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET` → `src/providers/market/toss.ts` (스펙 v1.2.32)
   - 토큰 `POST /oauth2/token`(form). client당 유효 토큰 1개라 재발급하면 이전 토큰이 즉시 무효 → 발급을 한 번으로 합치고(인스턴스 내),
@@ -157,7 +159,7 @@ GitHub 연동으로 바꾸고 싶다면 아래 순서:
   - 미국: 지수 API가 없어 추종 ETF `SPY·QQQ·DIA` 현재가 `GET /api/v1/prices` (화면에 ETF 표시)
   - 전일 대비: 일봉 2개 중 두 번째 봉 종가(30분 캐시). 원/달러: `GET /api/v1/exchange-rate` 매매기준율, 24시간 전 대비
 
-### 한국투자증권 KIS (토스 키가 없을 때)
+### 한국투자증권 KIS (기본)
 
 - 키: `KIS_APP_KEY`, `KIS_APP_SECRET` (서버 환경변수만, `.env.local` / Vercel Environment Variables)
 - `src/providers/market/kis.ts`: 접근토큰(`/oauth2/tokenP`, 1분당 1회 발급 제한 → 12시간 단위로 데이터 캐시에 보관해 재사용),

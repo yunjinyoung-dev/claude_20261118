@@ -10,19 +10,19 @@ interface Provider {
   quotes(now: Date): Promise<{ quotes: IndexQuote[]; errors: string[] }>;
 }
 
-/** 토스증권 키가 있으면 토스, 없으면 한국투자증권 */
+/** 한국투자증권 키가 있으면 한투, 없으면 토스증권 (토스는 허용 IP 등록이 필요해 Vercel처럼 IP가 바뀌는 서버에선 막힌다) */
 function provider(): Provider | null {
-  const tid = serverEnv.tossClientId();
-  const tsec = serverEnv.tossClientSecret();
-  if (tid && tsec) {
-    const p = new TossMarketProvider(tid, tsec);
-    return { source: "토스증권", quotes: () => p.quotes() };
-  }
   const key = serverEnv.kisAppKey();
   const secret = serverEnv.kisAppSecret();
   if (key && secret) {
     const p = new KisMarketProvider(key, secret);
     return { source: "한국투자증권", quotes: (now) => p.quotes(now) };
+  }
+  const tid = serverEnv.tossClientId();
+  const tsec = serverEnv.tossClientSecret();
+  if (tid && tsec) {
+    const p = new TossMarketProvider(tid, tsec);
+    return { source: "토스증권", quotes: () => p.quotes() };
   }
   return null;
 }
@@ -36,7 +36,7 @@ export async function getMarket(now = new Date()): Promise<MarketResponse> {
   const open = marketOpen(now);
   const p = provider();
   if (!p) {
-    return { status: "not_configured", message: "TOSS_CLIENT_ID / TOSS_CLIENT_SECRET이 설정되지 않았어요.", quotes: [], open, fetchedAt: now.toISOString() };
+    return { status: "not_configured", message: "KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았어요.", quotes: [], open, fetchedAt: now.toISOString() };
   }
   if (Date.now() < failedUntil) return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
   try {

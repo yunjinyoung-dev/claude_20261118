@@ -52,7 +52,7 @@ export function IndexTicker() {
       <p className="mt-1 px-4 text-[10px] text-slate-400 sm:px-0">
         {data.source ?? "증권사"} · {new Date(data.fetchedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} 기준
         {!(data.open.kr || data.open.us) && " · 장 마감"}
-        {data.quotes.some((q) => q.note?.includes("ETF")) && " · 미국 지수는 토스 API에 없어 추종 ETF 가격으로 보여요"}
+        {data.quotes.some((q) => q.note?.includes("ETF")) && " · 미국은 추종 ETF 가격"}
       </p>
     </section>
   );
