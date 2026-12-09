@@ -1,5 +1,5 @@
 import "server-only";
-import { marketOpen, type IndexQuote, type MarketResponse } from "@/domain/market";
+import { marketOpen, refreshSeconds, sessionOpen, type IndexQuote, type MarketResponse } from "@/domain/market";
 import { KisMarketProvider } from "@/providers/market/kis";
 import { TossMarketProvider } from "@/providers/market/toss";
 import { YahooMarketProvider } from "@/providers/market/yahoo";
@@ -43,20 +43,23 @@ let lastError = "";
 export async function getMarket(now = new Date()): Promise<MarketResponse> {
   const open = marketOpen(now);
   const p = provider();
-  if (Date.now() < failedUntil) return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
+  const refreshSec = refreshSeconds(now);
+  if (Date.now() < failedUntil) return { status: "error", source: p.source, message: lastError, quotes: [], open, refreshSec, fetchedAt: now.toISOString() };
   try {
-    const ttl = open.kr || open.us ? 15 : 300;
+    const ttl = refreshSec;
     const r = await cached(`market:${p.source}`, ttl, async () => {
       const got = await p.quotes(now);
       if (got.errors.length) console.warn("[market]", got.errors.join(" | "));
       if (!got.quotes.length) throw new Error(got.errors[0] ?? "지수를 받지 못했어요"); // 전부 실패는 캐시하지 않음
       return { ...got, fetchedAt: new Date().toISOString() };
     });
-    return { status: "ok", source: p.source, quotes: r.quotes, open, fetchedAt: r.fetchedAt };
+    // 거래 중 여부는 캐시와 상관없이 지금 기준으로
+    const quotes = r.quotes.map((q) => ({ ...q, live: q.session ? sessionOpen(q.session, now) : q.kind === "kr" ? open.kr : q.kind === "us" ? open.us : open.kr || open.us }));
+    return { status: "ok", source: p.source, quotes, open, refreshSec, fetchedAt: r.fetchedAt };
   } catch (e) {
     lastError = (e as Error).message;
     failedUntil = Date.now() + 5 * 60_000;
     console.warn("[market] failed:", lastError);
-    return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
+    return { status: "error", source: p.source, message: lastError, quotes: [], open, refreshSec, fetchedAt: now.toISOString() };
   }
 }
