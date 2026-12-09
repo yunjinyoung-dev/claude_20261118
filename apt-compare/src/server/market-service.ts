@@ -27,6 +27,10 @@ function provider(): Provider | null {
   return null;
 }
 
+/** 실패 후 잠시 재시도 안 함 (허용 IP 미등록처럼 계속 실패할 때 매 요청마다 토큰 발급을 시도하지 않도록) */
+let failedUntil = 0;
+let lastError = "";
+
 /** 지수 시세. 장중 15초, 장 마감 때 5분 서버 캐시. throw하지 않는다 */
 export async function getMarket(now = new Date()): Promise<MarketResponse> {
   const open = marketOpen(now);
@@ -34,6 +38,7 @@ export async function getMarket(now = new Date()): Promise<MarketResponse> {
   if (!p) {
     return { status: "not_configured", message: "TOSS_CLIENT_ID / TOSS_CLIENT_SECRET이 설정되지 않았어요.", quotes: [], open, fetchedAt: now.toISOString() };
   }
+  if (Date.now() < failedUntil) return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
   try {
     const ttl = open.kr || open.us ? 15 : 300;
     const r = await cached(`market:${p.source}`, ttl, async () => {
@@ -44,6 +49,9 @@ export async function getMarket(now = new Date()): Promise<MarketResponse> {
     });
     return { status: "ok", source: p.source, quotes: r.quotes, open, fetchedAt: r.fetchedAt };
   } catch (e) {
-    return { status: "error", source: p.source, message: (e as Error).message, quotes: [], open, fetchedAt: now.toISOString() };
+    lastError = (e as Error).message;
+    failedUntil = Date.now() + 5 * 60_000;
+    console.warn("[market] failed:", lastError);
+    return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
   }
 }

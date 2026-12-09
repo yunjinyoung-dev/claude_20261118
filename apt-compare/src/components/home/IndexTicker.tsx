@@ -39,9 +39,8 @@ export function IndexTicker() {
 
   if (!data) return <Skeleton className="h-16" />;
   if (data.status === "not_configured") return null;
-  if (data.status === "error" || data.quotes.length === 0) {
-    return <p className="text-xs text-slate-400">지수를 불러오지 못했어요{data.message ? ` (${data.message})` : ""}</p>;
-  }
+  // 실패하면 띠를 숨긴다 (원인은 /api/market 응답과 서버 로그에서 확인)
+  if (data.status === "error" || data.quotes.length === 0) return null;
 
   return (
     <section aria-label="국내·해외 지수" className="-mx-4 sm:mx-0">
