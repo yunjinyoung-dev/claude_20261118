@@ -70,7 +70,8 @@ export function CompareView() {
   }, [ready, serialized]);
 
   const ids = useMemo(() => items.map((i) => i.id), [items]);
-  const { states, retry } = useComplexDetails(ready ? ids : [], years);
+  // 3년 상승률·과열 점수용으로 최소 4년치를 받는다 (차트 기간은 따로)
+  const { states, retry } = useComplexDetails(ready ? ids : [], Math.max(years, 4));
   const listings = useAllManualListings();
   const meta = useAllComplexMeta();
 

@@ -1,4 +1,6 @@
 "use client";
+import { OVERHEAT_FORMULA, OVERHEAT_LABEL, PERIOD_FORMULA, PERIODS } from "@/domain/metrics/overheat";
+import { partsText } from "@/components/insights/Overheat";
 import Link from "next/link";
 import { latestTrade, PRICE_PER_PYEONG_FORMULA, pricePerPyeong } from "@/domain/aggregate";
 import { addMonths } from "@/domain/dates";
@@ -195,10 +197,24 @@ export function CompareTable({
       cell: (c) => <Delta ratio={columnMetrics(c)?.askingGap} />,
     },
     {
-      label: "1년 전 대비",
-      formula: "최근 3개월 매매 중위가 vs 1년 전 같은 3개월 중위가",
-      cell: (c) => <Delta ratio={columnMetrics(c)?.yoy} />,
+      label: "과열 점수",
+      formula: OVERHEAT_FORMULA,
+      cell: (c) => {
+        const o = columnMetrics(c)?.overheat;
+        return o ? (
+          <span title={partsText(o)} className={`font-semibold ${o.level === "hot" ? "text-rose-600" : o.level === "calm" ? "text-emerald-600" : "text-slate-600"}`}>
+            {o.score} <span className="text-xs">{OVERHEAT_LABEL[o.level]}</span>
+          </span>
+        ) : (
+          "-"
+        );
+      },
     },
+    ...PERIODS.map((p, i) => ({
+      label: `${p.label} 상승률`,
+      formula: PERIOD_FORMULA,
+      cell: (c: TableColumn) => <Delta ratio={columnMetrics(c)?.changes[i]?.ratio} />,
+    })),
     {
       label: "전고점 회복률",
       formula: PEAK_FORMULA + " 비교 화면은 불러온 기간(기본 3년) 안에서 계산합니다.",

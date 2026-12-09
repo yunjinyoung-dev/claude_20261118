@@ -20,6 +20,8 @@ import {
 import type { Listing } from "@/domain/types";
 import { Delta } from "@/components/ui/Delta";
 import { BudgetCalculator } from "./BudgetCalculator";
+import { OVERHEAT_FORMULA, OVERHEAT_LABEL, priceHeat } from "@/domain/metrics/overheat";
+import { OverheatMeter, PeriodChips } from "./Overheat";
 import { Badge, InsightCard } from "./InsightCard";
 
 const dot = (d: string) => d.slice(2).replaceAll("-", ".");
@@ -44,6 +46,7 @@ export function ComplexInsights({
       jeonse: jeonseInfo(data.trades, data.rents, areaKey, current),
       volume: volumeInfo(data.trades, data.months),
       floor: floorPremium(data.trades, areaKey, current),
+      heat: priceHeat(data, data.complex.areas.find((a) => a.key === areaKey)),
     }),
     [data, listings, areaKey, current],
   );
@@ -57,6 +60,25 @@ export function ComplexInsights({
         인사이트 <span className="text-xs font-normal text-slate-500">{areaKey ? `${areaKey}㎡ 기준` : ""} · 각 ⓘ에 계산식</span>
       </h2>
       <div className="grid gap-2 sm:grid-cols-2">
+        {/* 기간별 상승률 + 과열 점수 */}
+        <InsightCard
+          title="가격 흐름 · 과열 점수"
+          formula={OVERHEAT_FORMULA}
+          className="sm:col-span-2"
+          badge={m.heat.overheat && <Badge tone={m.heat.overheat.level === "hot" ? "up" : m.heat.overheat.level === "calm" ? "down" : "neutral"}>{OVERHEAT_LABEL[m.heat.overheat.level]}</Badge>}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <p className="mb-1.5 text-xs text-slate-500">기간별 상승률 (3개월 중간값 비교)</p>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <PeriodChips changes={m.heat.changes} />
+              </div>
+              {loadingLonger && <p className="mt-1 text-[11px] text-slate-400">3년 상승률은 5년 자료를 받는 중이에요…</p>}
+            </div>
+            <OverheatMeter o={m.heat.overheat} />
+          </div>
+        </InsightCard>
+
         {/* 호가 괴리율 */}
         <InsightCard
           title="호가 괴리율"

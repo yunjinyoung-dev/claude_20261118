@@ -10,7 +10,6 @@ import { COMPARE_LIMIT } from "@/domain/types";
 import { useAllComplexMeta } from "@/store/complex-meta";
 import { addToBasket, useCompareBasket, type BasketItem } from "@/store/compare";
 import { useRecentComplexes } from "@/store/recent";
-import { Delta } from "@/components/ui/Delta";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { toast } from "@/components/ui/Toast";
 import { extraOf } from "@/components/complex/ComplexFacts";
@@ -19,6 +18,8 @@ import { recordInfo, type RecordInfo } from "@/domain/metrics/neighborhood";
 import { makeSeen, newTradesSince } from "@/domain/seen-trades";
 import { useSeenTrades } from "@/store/seen-trades";
 import { useComplexDetails, type DetailState } from "@/components/compare/useComplexDetails";
+import { priceHeat, type Overheat, type PeriodChange } from "@/domain/metrics/overheat";
+import { OverheatMeter, PeriodChips } from "@/components/insights/Overheat";
 
 export const SEARCH_INPUT_ID = "complex-search-input";
 
@@ -37,6 +38,8 @@ interface Row {
   fresh?: number;
   parking?: number;
   subway?: string;
+  changes?: PeriodChange[];
+  heat?: Overheat | null;
 }
 
 /** 홈 상단: 비교함에 담긴 단지를 같은 평형 기준으로 바로 비교 */
@@ -50,7 +53,7 @@ export function QuickCompare() {
   useEffect(() => setMounted(true), []);
 
   const ids = useMemo(() => items.map((i) => i.id), [items]);
-  const { states, retry } = useComplexDetails(mounted ? ids : [], 3);
+  const { states, retry } = useComplexDetails(mounted ? ids : [], 4);
   const { all: seen, mark } = useSeenTrades();
   // 처음 담긴 단지는 지금 거래를 기준으로 기록해 두고, 이후 새 거래만 표시 (상세를 열면 초기화)
   useEffect(() => {
@@ -69,6 +72,7 @@ export function QuickCompare() {
     const t = latestTrade(d.trades, a?.key);
     const yoy = yearOverYear(d.trades, a?.key, current);
     const ex = extraOf(d.info);
+    const ph = priceHeat(d, a);
     return {
       item,
       state,
@@ -83,6 +87,8 @@ export function QuickCompare() {
       record: recordInfo(d.trades, a?.key),
       fresh: newTradesSince(d.trades, seen[item.id]).length,
       parking: ex?.parking?.perHousehold,
+      changes: ph.changes,
+      heat: ph.overheat,
       subway: ex?.subway?.station ? `${ex.subway.station}역${ex.subway.walk ? ` ${ex.subway.walk.replace("이내", "")}` : ""}` : undefined,
     };
   });
@@ -94,7 +100,7 @@ export function QuickCompare() {
     return vals.reduce((b, x) => ((dir === "min" ? x[1] < b[1] : x[1] > b[1]) ? x : b))[0];
   };
   const bestPyeong = best((r) => r.pyeong, "min");
-  const bestYoy = best((r) => r.yoy, "max");
+  const calmest = best((r) => r.heat?.score ?? null, "min");
   const newest = best((r) => r.age, "min");
   const bestParking = best((r) => r.parking ?? null, "max");
   const lowFar = best((r) => r.far ?? null, "min");
@@ -147,7 +153,7 @@ export function QuickCompare() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="qc-title" className="text-lg font-bold">
           단지 비교 <span className="text-sm font-normal text-slate-400">{items.length}/{COMPARE_LIMIT}</span>
-          <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월, 1년 전 대비는 최근 3개월 중간값 기준." />
+          <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월 기준. 3개월·6개월·1년·3년 상승률은 최근 3개월 중간값과 그 시점 3개월 중간값 비교. 과열 점수는 ⓘ에 계산식." />
         </h2>
         <div className="flex gap-0.5 text-xs" role="radiogroup" aria-label="비교 평형">
           {COMMON_AREAS.map((a) => (
@@ -201,10 +207,17 @@ export function QuickCompare() {
                 <p className="mt-1.5 text-base leading-tight font-bold sm:text-lg">
                   {r.latest ? formatManwon(r.latest.price) : "거래 없음"} <RecordBadge short record={r.record} />
                 </p>
-                <p className="text-[11px] text-slate-500">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
-                <dl className="mt-1.5 space-y-0.5 text-[11px]">
+                <p className="text-[11px] text-slate-400">{r.latest ? `최근 실거래 ${r.latest.date.slice(2).replaceAll("-", ".")}${r.latest.floor ? ` · ${r.latest.floor}층` : ""}` : "이 평형 거래가 없어요"}</p>
+                {r.changes && (
+                  <div className="mt-2 rounded-lg bg-slate-50 px-2 py-1.5">
+                    <PeriodChips changes={r.changes} />
+                  </div>
+                )}
+                <div className="mt-2">
+                  <OverheatMeter compact o={r.heat ?? null} badge={calmest === r.item.id ? "덜 과열" : undefined} />
+                </div>
+                <dl className="mt-2 space-y-0.5 text-[11px]">
                   <Metric label="평당가" value={r.pyeong != null ? formatManwon(r.pyeong) : "–"} badge={bestPyeong === r.item.id ? "최저" : undefined} />
-                  <Metric label="1년 전 대비" value={r.yoy != null ? <Delta ratio={r.yoy} /> : "–"} badge={bestYoy === r.item.id ? "최고" : undefined} />
                   <Metric label="연식" value={r.age != null ? `${r.age}년차` : "–"} badge={newest === r.item.id ? "가장 새것" : undefined} />
                   <Metric label="세대수" value={r.households ? `${r.households.toLocaleString()}세대` : "–"} />
                   {more && <Metric label="3개월 중간값" value={r.recent3 != null ? formatManwon(r.recent3) : "–"} />}
