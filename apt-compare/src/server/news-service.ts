@@ -45,13 +45,47 @@ interface Collected {
   firstError?: string;
 }
 
+/** 검색어별 마지막 성공 결과 (일시적 차단 때 대신 사용) */
+const lastGood = new Map<string, NewsArticle[]>();
+
 /** 모든 제공자 × 검색어를 병렬 호출 (10분 캐시). 일부 실패는 warnings로만 남긴다. */
 function collect(list: NewsProvider[]): Promise<Collected> {
   return cached(`news:${list.map((p) => p.name).join(",")}`, NEWS_REVALIDATE_SECONDS, async () => {
     // 어제 0시(KST)까지 넘겨 받아야 "어제 대비" 계산이 가능
     const since = new Date(`${todayKST(new Date(Date.now() - 86400_000))}T00:00:00+09:00`).toISOString();
     const jobs = list.flatMap((p) => (p.fetchAll ? [{ p, keyword: p.name }] : NEWS_KEYWORDS.map(({ keyword }) => ({ p, keyword }))));
-    const results = await Promise.allSettled(jobs.map(({ p, keyword }) => (p.fetchAll ? p.fetchAll() : p.fetch({ keyword, limit: 1000, since }))));
+    // 구글 뉴스는 한꺼번에 30여 건을 보내면 429(요청 과다)로 막혀서 4개씩 나눠 보내고, 429면 잠시 뒤 한 번 더 시도
+    const run = async ({ p, keyword }: (typeof jobs)[number]) => {
+      const once = () => (p.fetchAll ? p.fetchAll() : p.fetch({ keyword, limit: 1000, since }));
+      try {
+        const got = await once();
+        lastGood.set(`${p.name}|${keyword}`, got);
+        return got;
+      } catch (e) {
+        if (!/429|503/.test(String((e as Error).message))) throw e;
+        await new Promise((r) => setTimeout(r, 1500 + Math.random() * 1000));
+        const got = await once();
+        lastGood.set(`${p.name}|${keyword}`, got);
+        return got;
+      }
+    };
+    const results: PromiseSettledResult<NewsArticle[]>[] = new Array(jobs.length);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        while (next < jobs.length) {
+          const i = next++;
+          results[i] = await run(jobs[i]).then(
+            (value) => ({ status: "fulfilled" as const, value }),
+            (reason: unknown) => {
+              // 실패하면 이 서버가 마지막으로 받은 결과(있으면)로 대신한다
+              const prev = lastGood.get(`${jobs[i].p.name}|${jobs[i].keyword}`);
+              return prev ? { status: "fulfilled" as const, value: prev } : { status: "rejected" as const, reason };
+            },
+          );
+        }
+      }),
+    );
     const warnings: string[] = [];
     const raw: NewsArticle[] = [];
     let firstError: string | undefined;
