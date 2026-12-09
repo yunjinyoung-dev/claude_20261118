@@ -23,6 +23,10 @@ export interface IndexQuote {
   key: string;
   label: string;
   kind: MarketKind;
+  /** 표시 단위: 지수 포인트 · 금리 % · 달러 · 원 (없으면 포인트) */
+  unit?: "pt" | "%" | "$" | "원";
+  /** 보조 설명 (예: "S&P500 추종 ETF") */
+  note?: string;
   value: number;
   /** 전일 대비 (부호 포함) */
   change: number;
@@ -35,6 +39,8 @@ export interface MarketResponse {
   message?: string;
   quotes: IndexQuote[];
   open: { kr: boolean; us: boolean };
+  /** 데이터 출처 이름 (토스증권 / 한국투자증권) */
+  source?: string;
   fetchedAt: string;
 }
 

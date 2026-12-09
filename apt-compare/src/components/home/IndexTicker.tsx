@@ -51,26 +51,43 @@ export function IndexTicker() {
         ))}
       </ul>
       <p className="mt-1 px-4 text-[10px] text-slate-400 sm:px-0">
-        한국투자증권 · {new Date(data.fetchedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} 기준
+        {data.source ?? "증권사"} · {new Date(data.fetchedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} 기준
         {!(data.open.kr || data.open.us) && " · 장 마감"}
+        {data.quotes.some((q) => q.note?.includes("ETF")) && " · 미국 지수는 토스 API에 없어 추종 ETF 가격으로 보여요"}
       </p>
     </section>
   );
+}
+
+function valueText(q: IndexQuote) {
+  if (q.unit === "%") return `${fmt(q.value, 3)}%`;
+  if (q.unit === "$") return `$${fmt(q.value)}`;
+  if (q.unit === "원") return `${fmt(q.value)}원`;
+  return fmt(q.value);
 }
 
 function Item({ q, live }: { q: IndexQuote; live: boolean }) {
   const color = q.change > 0 ? "text-[var(--up)]" : q.change < 0 ? "text-[var(--down)]" : "text-slate-500";
   const arrow = q.change > 0 ? "▲" : q.change < 0 ? "▼" : "–";
   return (
-    <li className="shrink-0 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
+    <li className="shrink-0 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200" title={q.note}>
       <p className="flex items-center gap-1 text-[11px] text-slate-500">
         {q.label}
+        {q.note?.includes("ETF") && <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-500">ETF</span>}
         {live && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="장중" aria-label="장중" />}
       </p>
-      <p className="text-sm font-bold tabular-nums">{fmt(q.value)}</p>
+      <p className="text-sm font-bold tabular-nums">{valueText(q)}</p>
       <p className={`text-[11px] tabular-nums ${color}`}>
-        {arrow} {fmt(Math.abs(q.change))} ({q.rate > 0 ? "+" : ""}
-        {fmt(q.rate)}%)
+        {q.unit === "%" ? (
+          <>
+            {arrow} {fmt(Math.abs(q.change), 3)}%p
+          </>
+        ) : (
+          <>
+            {arrow} {fmt(Math.abs(q.change))} ({q.rate > 0 ? "+" : ""}
+            {fmt(q.rate)}%)
+          </>
+        )}
       </p>
     </li>
   );
