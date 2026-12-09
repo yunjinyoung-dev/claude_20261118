@@ -46,7 +46,7 @@ export const YAHOO_ITEMS: Def[] = [
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 
 type Chart = {
-  chart?: { result?: { meta?: { regularMarketPrice?: number; previousClose?: number; chartPreviousClose?: number }; indicators?: { quote?: { close?: (number | null)[] }[] } }[] };
+  chart?: { result?: { timestamp?: number[]; meta?: { regularMarketPrice?: number; regularMarketTime?: number; previousClose?: number; chartPreviousClose?: number }; indicators?: { quote?: { close?: (number | null)[] }[] } }[] };
 };
 
 export class YahooMarketProvider {
@@ -58,7 +58,7 @@ export class YahooMarketProvider {
     const m = r?.meta;
     const value = Number(m?.regularMarketPrice);
     // 금리처럼 previousClose가 비어 있으면 일봉에서 직전 거래일 종가를 찾는다
-    const prev = Number(m?.previousClose ?? (await this.dailyPrev(d.symbol)) ?? m?.chartPreviousClose);
+    const prev = Number(m?.previousClose ?? (await this.dailyPrev(d.symbol, value)) ?? m?.chartPreviousClose);
     if (!Number.isFinite(value)) throw new Error("값 없음");
     // 엔화는 1엔당 원 → 100엔당 원으로
     const k = d.key === "jpykrw" ? 100 : 1;
@@ -83,14 +83,13 @@ export class YahooMarketProvider {
     };
   }
 
-  private async dailyPrev(symbol: string): Promise<number | undefined> {
+  private async dailyPrev(symbol: string, value: number): Promise<number | undefined> {
     try {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
       const res = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" }, signal: AbortSignal.timeout(8000) });
       if (!res.ok) return undefined;
-      const c = ((await res.json()) as Chart).chart?.result?.[0]?.indicators?.quote?.[0]?.close ?? [];
-      const xs = c.filter((x): x is number => typeof x === "number");
-      return xs.length >= 2 ? xs[xs.length - 2] : undefined;
+      const r = ((await res.json()) as Chart).chart?.result?.[0];
+      return prevDailyClose(r?.timestamp ?? [], r?.indicators?.quote?.[0]?.close ?? [], r?.meta?.regularMarketTime, value);
     } catch {
       return undefined;
     }
@@ -122,4 +121,24 @@ function thin(xs: number[], max: number): number[] {
   if (xs.length <= max) return xs;
   const step = (xs.length - 1) / (max - 1);
   return Array.from({ length: max }, (_, i) => xs[Math.round(i * step)]);
+}
+
+/**
+ * 일봉에서 "직전 거래일" 종가를 고른다.
+ * 현재가가 속한 봉(시작 시각 ≤ regularMarketTime 인 마지막 봉)보다 앞선 봉들 중 마지막 종가.
+ * 시각 정보가 없으면, 마지막 종가가 현재가와 같을 때 그 앞 종가를 쓴다.
+ */
+export function prevDailyClose(ts: number[], closes: (number | null)[], marketTime: number | undefined, value: number): number | undefined {
+  const rows = closes.map((c, i) => ({ t: ts[i], c })).filter((r): r is { t: number; c: number } => typeof r.c === "number");
+  if (marketTime && ts.length === closes.length) {
+    const cur = Math.max(...ts.filter((t) => t <= marketTime));
+    if (Number.isFinite(cur)) {
+      const before = rows.filter((r) => r.t < cur);
+      if (before.length) return before[before.length - 1].c;
+    }
+  }
+  const xs = rows.map((r) => r.c);
+  const last = xs[xs.length - 1];
+  if (last !== undefined && Math.abs(last - value) > 1e-9) return last;
+  return xs.length >= 2 ? xs[xs.length - 2] : undefined;
 }
