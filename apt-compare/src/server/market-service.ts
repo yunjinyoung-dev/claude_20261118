@@ -2,6 +2,7 @@ import "server-only";
 import { marketOpen, type IndexQuote, type MarketResponse } from "@/domain/market";
 import { KisMarketProvider } from "@/providers/market/kis";
 import { TossMarketProvider } from "@/providers/market/toss";
+import { YahooMarketProvider } from "@/providers/market/yahoo";
 import { cached } from "./cache";
 import { serverEnv } from "./env";
 
@@ -10,21 +11,28 @@ interface Provider {
   quotes(now: Date): Promise<{ quotes: IndexQuote[]; errors: string[] }>;
 }
 
-/** 한국투자증권 키가 있으면 한투, 없으면 토스증권 (토스는 허용 IP 등록이 필요해 Vercel처럼 IP가 바뀌는 서버에선 막힌다) */
-function provider(): Provider | null {
+/**
+ * 지수 출처 고르기
+ * - MARKET_PROVIDER=toss|kis|yahoo 로 강제할 수 있다
+ * - 기본: 한국투자증권 키가 있으면 한투, 없으면 야후(키 불필요·비공식, 개인용)
+ * - 토스증권은 허용 IP 등록이 필요해 Vercel처럼 IP가 바뀌는 서버에선 막히므로 MARKET_PROVIDER=toss 일 때만
+ */
+function provider(): Provider {
+  const forced = process.env.MARKET_PROVIDER?.trim();
   const key = serverEnv.kisAppKey();
   const secret = serverEnv.kisAppSecret();
-  if (key && secret) {
-    const p = new KisMarketProvider(key, secret);
-    return { source: "한국투자증권", quotes: (now) => p.quotes(now) };
-  }
   const tid = serverEnv.tossClientId();
   const tsec = serverEnv.tossClientSecret();
-  if (tid && tsec) {
+  if (forced === "toss" && tid && tsec) {
     const p = new TossMarketProvider(tid, tsec);
     return { source: "토스증권", quotes: () => p.quotes() };
   }
-  return null;
+  if (forced !== "yahoo" && key && secret) {
+    const p = new KisMarketProvider(key, secret);
+    return { source: "한국투자증권", quotes: (now) => p.quotes(now) };
+  }
+  const p = new YahooMarketProvider();
+  return { source: "야후 파이낸스", quotes: () => p.quotes() };
 }
 
 /** 실패 후 잠시 재시도 안 함 (허용 IP 미등록처럼 계속 실패할 때 매 요청마다 토큰 발급을 시도하지 않도록) */
@@ -35,9 +43,6 @@ let lastError = "";
 export async function getMarket(now = new Date()): Promise<MarketResponse> {
   const open = marketOpen(now);
   const p = provider();
-  if (!p) {
-    return { status: "not_configured", message: "KIS_APP_KEY / KIS_APP_SECRET이 설정되지 않았어요.", quotes: [], open, fetchedAt: now.toISOString() };
-  }
   if (Date.now() < failedUntil) return { status: "error", source: p.source, message: lastError, quotes: [], open, fetchedAt: now.toISOString() };
   try {
     const ttl = open.kr || open.us ? 15 : 300;

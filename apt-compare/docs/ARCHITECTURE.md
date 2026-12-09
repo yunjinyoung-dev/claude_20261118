@@ -148,7 +148,9 @@ GitHub 연동으로 바꾸고 싶다면 아래 순서:
 
 `vercel.json`에서 서버 함수 지역을 서울(`icn1`)로 고정했습니다 (국내 공공 API 응답 속도·접속 차단 대비).
 
-## 지수 띠 (한국투자증권 KIS 우선, 토스증권은 고정 IP 환경용)
+## 지수 띠 (기본 야후 파이낸스 · 한투 키가 있으면 한투 · 토스는 MARKET_PROVIDER=toss)
+
+- 야후: `src/providers/market/yahoo.ts`, 키 없음·비공식(개인용). `v8/finance/chart/{^KS11,^KQ11,^GSPC,^IXIC,^DJI,KRW=X}?interval=5m&range=1d`의 meta.regularMarketPrice / previousClose
 
 - 토스증권은 허용 IP 등록이 필수라 Vercel(나가는 IP가 바뀜)에서는 `ip-not-allowed`로 막힌다. KIS 키가 있으면 KIS를 쓴다.
 

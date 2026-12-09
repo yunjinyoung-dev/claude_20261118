@@ -41,7 +41,7 @@ export default function Home() {
           데이터: 국토교통부 실거래가(공공데이터포털) · 뉴스: 구글 뉴스·국토교통부 RSS · 매물 호가는 직접 입력(브라우저 저장)
         </p>
         <p className="mt-1">
-          연결 상태: 실거래가 {s.molit ? "✅" : "⚠️ 예시 데이터"} · 뉴스 {s.news || s.naverNews ? "✅" : "⚠️ 꺼짐"} · 지수 {s.market ? "✅" : "⚠️ 키 미설정"}
+          연결 상태: 실거래가 {s.molit ? "✅" : "⚠️ 예시 데이터"} · 뉴스 {s.news || s.naverNews ? "✅" : "⚠️ 꺼짐"} · 지수 {s.market ? "✅" : "⚠️ 꺼짐"}
         </p>
       </footer>
     </main>

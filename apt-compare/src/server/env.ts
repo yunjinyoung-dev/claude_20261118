@@ -28,7 +28,8 @@ export function configStatus() {
       Boolean(serverEnv.naverHubKeyId() && serverEnv.naverHubKey()) ||
       Boolean(serverEnv.naverClientId() && serverEnv.naverClientSecret()),
     /** 무료 RSS(구글 뉴스·국토부)는 키 없이 동작 */
-    market: Boolean(serverEnv.tossClientId() && serverEnv.tossClientSecret()) || Boolean(serverEnv.kisAppKey() && serverEnv.kisAppSecret()),
+    /** 키가 없어도 야후(비공식)로 동작 */
+    market: process.env.USE_SAMPLE_DATA !== "1",
     news: process.env.NEWS_FREE_SOURCES !== "0" && process.env.USE_SAMPLE_DATA !== "1",
   };
 }
