@@ -1,18 +1,10 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { useCompareBasket } from "@/store/compare";
 
 const I = {
   home: (
     <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
-  ),
-  compare: (
-    <>
-      <rect x="3.5" y="4" width="7" height="16" rx="1.5" />
-      <rect x="13.5" y="8" width="7" height="12" rx="1.5" />
-    </>
   ),
   finder: (
     <>
@@ -28,23 +20,19 @@ const I = {
 };
 
 const TABS = [
-  { href: "/", label: "홈", icon: I.home, match: (p: string) => p === "/" || p.startsWith("/complex") },
-  { href: "/compare", label: "비교", icon: I.compare, match: (p: string) => p.startsWith("/compare") },
+  // 비교 화면은 홈 '자세히 비교'로 들어가므로 홈 탭에 묶는다
+  { href: "/", label: "홈", icon: I.home, match: (p: string) => p === "/" || p.startsWith("/complex") || p.startsWith("/compare") },
   { href: "/finder", label: "찾기", icon: I.finder, match: (p: string) => p.startsWith("/finder") },
   { href: "/news", label: "뉴스", icon: I.news, match: (p: string) => p.startsWith("/news") },
 ];
 
-/** 화면 아래 고정 탭 바 (비교 탭에 담은 단지 수) */
+/** 화면 아래 고정 탭 바: 홈 · 찾기 · 뉴스 */
 export function TabBar() {
   const pathname = usePathname();
-  const { items } = useCompareBasket();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  const count = mounted ? items.length : 0;
 
   return (
     <nav aria-label="주요 메뉴" className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg">
-      <ul className="mx-auto grid max-w-md grid-cols-4">
+      <ul className="mx-auto grid max-w-sm grid-cols-3">
         {TABS.map((t) => {
           const active = t.match(pathname);
           return (
@@ -58,11 +46,6 @@ export function TabBar() {
                   {t.icon}
                 </svg>
                 {t.label}
-                {t.href === "/compare" && count > 0 && (
-                  <span className="absolute top-1.5 left-1/2 ml-2 grid h-4 min-w-4 place-items-center rounded-full bg-blue-600 px-1 text-[10px] leading-none font-bold text-white">
-                    {count}
-                  </span>
-                )}
               </Link>
             </li>
           );
