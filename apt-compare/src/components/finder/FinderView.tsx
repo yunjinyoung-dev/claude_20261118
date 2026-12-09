@@ -167,8 +167,8 @@ export function FinderView({ regions }: { regions: Region[] }) {
           <Segment
             value={q.basis}
             options={[
-              ["median", "12개월 중간값"],
               ["last", "최근 거래가"],
+              ["median", "12개월 중간값"],
             ]}
             onChange={(v) => update({ basis: v as FinderQuery["basis"] })}
           />

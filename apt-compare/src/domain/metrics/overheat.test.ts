@@ -14,14 +14,19 @@ const trades: TradeDeal[] = Array.from({ length: 48 }, (_, i) => {
 
 describe("periodChanges", () => {
   it("3·6·12·36개월 상승률", () => {
-    const r = periodChanges(trades, 85, "202612", 48);
+    const r = periodChanges(trades, 85);
     expect(r.map((x) => x.label)).toEqual(["3개월", "6개월", "1년", "3년"]);
     expect(r[0].ratio).toBeCloseTo(1.01 ** 3 - 1, 2);
     expect(r[2].ratio).toBeCloseTo(1.01 ** 12 - 1, 2);
     expect(r[3].ratio).toBeCloseTo(1.01 ** 36 - 1, 2);
   });
-  it("받아 둔 기간보다 긴 기간은 null", () => {
-    const r = periodChanges(trades, 85, "202612", 36);
+  it("최근 실거래 vs N개월 전 무렵 실거래", () => {
+    const r = periodChanges(trades, 85);
+    expect(r[2].to?.date).toBe("2026-12-15");
+    expect(r[2].from?.date).toBe("2025-12-15");
+  });
+  it("N개월 전 무렵에 거래가 없으면 null", () => {
+    const r = periodChanges(trades.slice(12), 85);
     expect(r[3].ratio).toBeNull();
     expect(r[2].ratio).not.toBeNull();
   });

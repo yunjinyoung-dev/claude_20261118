@@ -147,7 +147,7 @@ export function parseFinderQuery(sp: URLSearchParams): FinderQuery {
     pyeong: list("py").filter((k) => PYEONG_RANGES.some((r) => r.key === k)),
     households: list("hh").filter((k) => HOUSEHOLD_RANGES.some((r) => r.key === k)),
     age: list("age").filter((k) => AGE_RANGES.some((r) => r.key === k)),
-    basis: sp.get("basis") === "last" ? "last" : "median",
+    basis: sp.get("basis") === "median" ? "median" : "last",
     includeUnknownHouseholds: sp.get("unk") === "1",
     minDeals: Math.min(10, Math.max(1, Number(sp.get("min")) || 1)),
     sort: sorts.includes(sort) ? sort : "price_asc",
@@ -161,7 +161,7 @@ export function finderQueryString(q: FinderQuery): string {
   if (q.pyeong.length) sp.set("py", q.pyeong.join(","));
   if (q.households.length) sp.set("hh", q.households.join(","));
   if (q.age.length) sp.set("age", q.age.join(","));
-  if (q.basis !== "median") sp.set("basis", q.basis);
+  if (q.basis !== "last") sp.set("basis", q.basis);
   if (q.includeUnknownHouseholds) sp.set("unk", "1");
   if (q.minDeals > 1) sp.set("min", String(q.minDeals));
   if (q.sort !== "price_asc") sp.set("sort", q.sort);

@@ -15,38 +15,44 @@ export const PERIODS = [
 ] as const;
 
 export const PERIOD_FORMULA =
-  "각 기간 상승률 = (최근 3개월 매매 중위가 − N개월 전 같은 3개월 중위가) ÷ N개월 전 중위가. 같은 평형, 해제 거래 제외. 어느 한쪽에 거래가 없으면 '–'.";
+  "각 기간 상승률 = 최근 실거래가 ÷ 그 거래일로부터 N개월 전 시점의 마지막 실거래가 − 1. 같은 평형, 해제 거래 제외. N개월 전 무렵(3개월~1년은 ±2~3개월, 3년은 ±6개월 안)에 거래가 없으면 '–'.";
 
-/** 끝 달(포함) 기준 3개월 창의 중위가 */
-function windowMedian(trades: TradeDeal[], areaKey: number | undefined, endYm: YearMonth) {
-  const from = addMonths(endYm, -2);
-  return median(
-    trades
-      .filter((d) => areaKey == null || d.areaKey === areaKey)
-      .filter((d) => {
-        const ym = ymOf(d.date);
-        return ym >= from && ym <= endYm;
-      })
-      .map((d) => d.price),
-  );
-}
+const shiftDate = (iso: string, months: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d.toISOString().slice(0, 10);
+};
 
 export interface PeriodChange {
   months: number;
   label: string;
   /** 상승률 (0.05 = +5%). 계산 불가면 null */
   ratio: number | null;
+  /** N개월 전 무렵 실거래 */
+  from?: TradeDeal;
+  /** 최근 실거래 */
+  to?: TradeDeal;
 }
 
-export function periodChanges(trades: TradeDeal[], areaKey: number | undefined, currentYm: YearMonth, monthsAvailable: number): PeriodChange[] {
-  const valid = validTrades(trades);
-  const recent = windowMedian(valid, areaKey, currentYm);
-  return PERIODS.map(({ months, label }) => {
-    // 받아 둔 기간보다 길면 계산하지 않는다 (3년 자료가 없을 때 3년 상승률 '–')
-    if (months > monthsAvailable - 1) return { months, label, ratio: null };
-    const prior = windowMedian(valid, areaKey, addMonths(currentYm, -months));
-    return { months, label, ratio: recent != null && prior ? (recent - prior) / prior : null };
-  });
+/**
+ * 실거래 기준 N개월 상승률: 최근 거래 vs 그 거래일 N개월 전 시점(포함)의 마지막 거래.
+ * 그 시점 근처에 거래가 없으면(오래전 거래뿐이면) 계산하지 않는다.
+ */
+export function tradeChange(trades: TradeDeal[], areaKey: number | undefined, months: number): Omit<PeriodChange, "label"> {
+  const list = validTrades(trades)
+    .filter((d) => areaKey == null || d.areaKey === areaKey)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const to = list[0];
+  if (!to) return { months, ratio: null };
+  const anchor = shiftDate(to.date, -months);
+  const tolerance = Math.min(6, Math.max(2, Math.round(months / 4)));
+  const from = list.find((d) => d.date <= anchor);
+  if (!from || from.date < shiftDate(anchor, -tolerance)) return { months, ratio: null, to };
+  return { months, ratio: to.price / from.price - 1, from, to };
+}
+
+export function periodChanges(trades: TradeDeal[], areaKey: number | undefined): PeriodChange[] {
+  return PERIODS.map(({ months, label }) => ({ ...tradeChange(trades, areaKey, months), label }));
 }
 
 export type OverheatLevel = "calm" | "normal" | "hot";
@@ -70,9 +76,9 @@ export interface Overheat {
 
 export const OVERHEAT_FORMULA =
   "과열 점수(0~100, 높을수록 과열) = 3년 평균 대비 40% + 주변 대비 30% + 상승 속도 30%. " +
-  "① 3년 평균 대비: 최근 3개월 중위가 ÷ 최근 3년 전체 거래 중위가 − 1 (−10% → 0점, +25% → 100점). " +
+  "① 3년 평균 대비: 최근 실거래가 ÷ 최근 3년 전체 거래 중간값 − 1 (−10% → 0점, +25% → 100점). " +
   "② 주변 대비: 같은 구·같은 면적 구간 단지들의 평당가 중위값보다 몇 % 비싼지 (−20% → 0점, +40% → 100점). " +
-  "③ 상승 속도: 최근 6개월 상승률 (−5% → 0점, +15% → 100점). " +
+  "③ 상승 속도: 6개월 상승률(최근 실거래 vs 6개월 전 무렵 실거래) (−5% → 0점, +15% → 100점). " +
   "값이 없는 항목은 빼고 나머지 비중으로 다시 나눕니다(2개 이상 있을 때만 계산). 0~29 안정 · 30~59 보통 · 60~100 과열 주의. " +
   "실거래가만으로 만든 참고 지표이며 전세가율·소득 대비 가격은 반영하지 않았습니다.";
 
@@ -92,8 +98,9 @@ export function overheat(input: {
   const valid = validTrades(trades).filter((d) => areaKey == null || d.areaKey === areaKey);
   const parts: OverheatPart[] = [];
 
-  // ① 3년 평균 대비 (자료가 2년 이상일 때)
-  const recent = windowMedian(valid, undefined, currentYm);
+  // ① 3년 평균 대비 (자료가 2년 이상일 때) — 지금 값은 최근 실거래가
+  const latest = [...valid].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const recent = latest?.price ?? null;
   if (recent != null && monthsAvailable >= 24) {
     const from = addMonths(currentYm, -35);
     const all = valid.filter((d) => ymOf(d.date) >= from).map((d) => d.price);
@@ -110,10 +117,10 @@ export function overheat(input: {
     parts.push({ key: "neighbor", label: "주변 대비", value: v, score: scale(v, -0.2, 0.4), weight: 0.3 });
   }
 
-  // ③ 상승 속도 (6개월)
-  const prior = windowMedian(valid, undefined, addMonths(currentYm, -6));
-  if (recent != null && prior) {
-    const v = (recent - prior) / prior;
+  // ③ 상승 속도 (6개월, 실거래 기준)
+  const six = tradeChange(valid, undefined, 6).ratio;
+  if (six != null) {
+    const v = six;
     parts.push({ key: "speed", label: "6개월 상승", value: v, score: scale(v, -0.05, 0.15), weight: 0.3 });
   }
 
@@ -131,7 +138,7 @@ export function priceHeat(
   const current = d.months[d.months.length - 1];
   const guRank = d.peers && area ? rankByPyeong(d.peers, d.complex.id, areaBand(area.exclusiveArea)) : null;
   return {
-    changes: periodChanges(d.trades, area?.key, current, d.months.length),
+    changes: periodChanges(d.trades, area?.key),
     overheat: overheat({ trades: d.trades, areaKey: area?.key, currentYm: current, monthsAvailable: d.months.length, guRank }),
   };
 }

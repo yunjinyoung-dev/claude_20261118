@@ -153,7 +153,7 @@ export function QuickCompare() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="qc-title" className="text-lg font-bold">
           단지 비교 <span className="text-sm font-normal text-slate-400">{items.length}/{COMPARE_LIMIT}</span>
-          <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 평당가는 최근 12개월 기준. 3개월·6개월·1년·3년 상승률은 최근 3개월 중간값과 그 시점 3개월 중간값 비교. 과열 점수는 ⓘ에 계산식." />
+          <FormulaTip label="기준" formula="단지마다 고른 평형에 가장 가까운 평형으로 비교해요. 큰 숫자는 가장 최근 실거래가. 3개월·6개월·1년·3년 상승률은 최근 실거래가와 그 거래일 N개월 전 무렵의 실거래가 비교. 평당가는 최근 12개월 중간값. 과열 점수는 ⓘ에 계산식." />
         </h2>
         <div className="flex gap-0.5 text-xs" role="radiogroup" aria-label="비교 평형">
           {COMMON_AREAS.map((a) => (

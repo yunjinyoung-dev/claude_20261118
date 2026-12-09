@@ -69,7 +69,7 @@ export function ComplexInsights({
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <p className="mb-1.5 text-xs text-slate-500">기간별 상승률 (3개월 중간값 비교)</p>
+              <p className="mb-1.5 text-xs text-slate-500">기간별 상승률 (최근 실거래 vs N개월 전 무렵 실거래)</p>
               <div className="rounded-xl bg-slate-50 p-3">
                 <PeriodChips changes={m.heat.changes} />
               </div>

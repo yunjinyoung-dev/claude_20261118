@@ -1,8 +1,8 @@
-import { validTrades, yearOverYear } from "@/domain/aggregate";
+import { validTrades } from "@/domain/aggregate";
 import { addMonths, ymOf } from "@/domain/dates";
 import { askingGap, jeonseInfo, peakInfo, pyeongPriceMedian } from "@/domain/metrics/insights";
 import type { TableColumn } from "./CompareTable";
-import { priceHeat, type Overheat, type PeriodChange } from "@/domain/metrics/overheat";
+import { priceHeat, tradeChange, type Overheat, type PeriodChange } from "@/domain/metrics/overheat";
 
 export interface ColumnMetrics {
   id: string;
@@ -35,7 +35,7 @@ export function columnMetrics(c: TableColumn): ColumnMetrics | null {
     age: d.complex.buildYear ? new Date().getFullYear() - d.complex.buildYear : null,
     volume12: validTrades(d.trades).filter((t) => ymOf(t.date) >= addMonths(current, -11)).length,
     households: c.households ?? null,
-    yoy: yearOverYear(d.trades, areaKey, current)?.ratio ?? null,
+    yoy: tradeChange(d.trades, areaKey, 12).ratio,
     recovery: peakInfo(d.trades, areaKey, d.months)?.recovery ?? null,
     jeonseRatio: jeonseInfo(d.trades, d.rents, areaKey, current)?.ratio ?? null,
     askingGap: askingGap(d.trades, c.listings, areaKey, current)?.ratio ?? null,

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { tradeChange } from "@/domain/metrics/overheat";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -9,8 +10,6 @@ import {
   PRICE_PER_PYEONG_FORMULA,
   pricePerPyeong,
   validTrades,
-  YOY_FORMULA,
-  yearOverYear,
 } from "@/domain/aggregate";
 import type { ApiError, ComplexDetailResponse, ComplexInfo } from "@/domain/api";
 import { defaultAreaKey, groupAreas } from "@/domain/area";
@@ -149,7 +148,7 @@ export function ComplexDetail({ id }: { id: string }) {
       rents,
       latestTrade: lt,
       latestJeonse: lj,
-      yoy: yearOverYear(data.trades, areaKey, current),
+      yoy: tradeChange(data.trades, areaKey, 12),
       count12,
     };
   }, [data, period, areaKey]);
@@ -236,9 +235,9 @@ export function ComplexDetail({ id }: { id: string }) {
         />
         <Kpi
           label="1년 전 대비"
-          value={view.yoy ? <Delta ratio={view.yoy.ratio} /> : "-"}
-          sub={view.yoy ? `${formatManwon(view.yoy.prior)} → ${formatManwon(view.yoy.recent)}` : "비교할 거래 부족"}
-          formula={YOY_FORMULA}
+          value={view.yoy.ratio != null ? <Delta ratio={view.yoy.ratio} /> : "-"}
+          sub={view.yoy.from && view.yoy.to ? `${formatManwon(view.yoy.from.price)}(${view.yoy.from.date.slice(2, 7).replace("-", ".")}) → ${formatManwon(view.yoy.to.price)}` : "1년 전 무렵 거래 없음"}
+          formula="최근 실거래가 ÷ 그 거래일 1년 전 시점의 마지막 실거래가 − 1. 같은 평형, 해제 거래 제외. 1년 전 ±3개월 안에 거래가 없으면 계산하지 않아요."
         />
         <Kpi
           label="평당가 (전용)"
