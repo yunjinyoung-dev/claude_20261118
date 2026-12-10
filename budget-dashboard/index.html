@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>우리집 가계부 대시보드</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>우리집 가계부</h1>
+      <span id="data-badge" class="badge"></span>
+    </div>
+    <div class="top-actions">
+      <label class="btn primary">엑셀 불러오기<input type="file" accept=".xlsx" hidden></label>
+      <button id="theme-toggle" class="btn" aria-label="다크 모드 전환" title="다크 모드 전환">테마</button>
+    </div>
+  </header>
+
+  <!-- 데이터가 없을 때 -->
+  <main id="empty" class="empty-state" hidden>
+    <div class="drop">
+      <h2>가계부 엑셀 파일을 불러오세요</h2>
+      <p>폴라리스오피스·엑셀에서 쓰는 <b>.xlsx</b> 파일을 그대로 올리면 됩니다.<br>
+        이름이 <b>월(예: 202609, 202404~202405)</b>인 시트만 읽고, 결산·고정비용 등 나머지 시트는 무시합니다.</p>
+      <label class="btn primary big">파일 선택<input type="file" accept=".xlsx" hidden></label>
+      <p class="hint">또는 이 화면에 파일을 끌어다 놓으세요.</p>
+      <p id="import-status" class="status"></p>
+      <p class="privacy">파일은 서버로 전송되지 않습니다. 브라우저 안에서만 읽고, 이 기기에만 저장됩니다.</p>
+    </div>
+  </main>
+
+  <div id="app" hidden>
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="dash">대시보드</button>
+      <button class="tab" role="tab" data-tab="month">월별 상세</button>
+      <button class="tab" role="tab" data-tab="pattern">패턴 분석</button>
+      <button class="tab" role="tab" data-tab="data">데이터</button>
+    </nav>
+    <div id="period-bar" class="period-bar"></div>
+
+    <!-- 대시보드 -->
+    <main id="view-dash" class="view">
+      <section id="kpis" class="kpis"></section>
+
+      <section class="card">
+        <h2>한눈에 보는 패턴</h2>
+        <ul id="insights" class="insights"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>월별 소비 구성</h2>
+          <span class="hint">막대를 누르면 그 달 상세로 이동 · 흐린 막대는 진행 중인 달</span>
+        </div>
+        <div id="legend-stack"></div>
+        <div id="chart-stack" class="chart"></div>
+        <details class="table-toggle">
+          <summary>표로 보기</summary>
+          <div class="table-wrap"><table id="month-table" class="table"></table></div>
+        </details>
+      </section>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>월별 잔액 (입금 − 소비)</h2></div>
+          <div id="chart-balance" class="chart"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>분류별 월평균 소비</h2><span class="hint">마감된 달 기준 · 비중</span></div>
+          <div id="cat-bars"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head"><h2>큰 지출 TOP 10</h2><span class="hint">고정 제외</span></div>
+        <div class="table-wrap"><table class="table"><tbody id="big-list"></tbody></table></div>
+      </section>
+    </main>
+
+    <!-- 월별 상세 -->
+    <main id="view-month" class="view" hidden>
+      <div class="month-nav">
+        <button id="month-prev" class="btn icon" aria-label="이전 달">‹</button>
+        <select id="month-select" aria-label="월 선택"></select>
+        <button id="month-next" class="btn icon" aria-label="다음 달">›</button>
+      </div>
+      <p id="month-note" class="hint"></p>
+      <section id="month-summary" class="sum-grid"></section>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>분류별 소비</h2><span class="hint">▏표시 = 직전 평균</span></div>
+          <div id="month-cats"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>일자별 누적 소비</h2></div>
+          <div id="chart-cum" class="chart"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head"><h2>내역</h2><span id="tx-count" class="hint"></span></div>
+        <div class="tx-tools">
+          <div id="tx-filters" class="pills"></div>
+          <input id="tx-search" type="search" placeholder="사유·메모 검색">
+        </div>
+        <div class="table-wrap"><table class="table tx"><tbody id="tx-body"></tbody></table></div>
+      </section>
+    </main>
+
+    <!-- 패턴 분석 -->
+    <main id="view-pattern" class="view" hidden>
+      <section class="card">
+        <div class="card-head"><h2>사용처 TOP 15</h2><span class="hint">총액 · 건수 · 등장 개월 · 건당 평균 (색 = 주 분류)</span></div>
+        <div id="merchant-bars"></div>
+      </section>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>요일별 생활비</h2><span class="hint">일반+외식배달, 하루 평균</span></div>
+          <div id="chart-weekday" class="chart"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>월중 시기별 소비</h2><span class="hint">고정 제외, 월평균</span></div>
+          <div id="chart-dom" class="chart"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head"><h2>항목 추적</h2><span class="hint">사유에 포함된 글자 또는 분류 이름으로 월별 합계 (엑셀의 쿠팡·여행 칸처럼)</span></div>
+        <form id="tracker-form" class="tracker-form">
+          <div id="tracker-chips" class="pills"></div>
+          <input id="tracker-input" placeholder="예: 쿠팡, 우주, 차지비" aria-label="추적할 항목">
+          <button class="btn">추가</button>
+        </form>
+        <div id="trackers" class="trackers"></div>
+      </section>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>고정비 항목</h2><span id="fixed-note" class="hint"></span></div>
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th>항목</th><th class="num">등장</th><th class="num">월평균</th><th class="num">최근</th></tr></thead>
+            <tbody id="fixed-body"></tbody>
+          </table></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>입금 구성</h2><span class="hint">월평균 · 비중</span></div>
+          <div id="income-bars"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- 데이터 -->
+    <main id="view-data" class="view" hidden>
+      <section class="card">
+        <h2>불러온 데이터</h2>
+        <div id="data-info"></div>
+        <p class="hint">엑셀을 고친 뒤 <b>엑셀 불러오기</b>로 다시 올리면 전체가 새로 반영됩니다. 데이터는 이 브라우저에만 저장됩니다.</p>
+      </section>
+      <section class="card">
+        <h2>설정</h2>
+        <label class="field">목표잔액 (원)<input id="target-input" type="number" step="10000" min="0"></label>
+        <button id="clear-data" class="btn danger">이 기기에서 데이터 지우기</button>
+      </section>
+    </main>
+  </div>
+
+  <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
+
+  <script src="js/xlsx.js"></script>
+  <script src="js/parse.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
