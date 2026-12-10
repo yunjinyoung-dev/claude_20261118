@@ -1,7 +1,7 @@
 # 가계부 대시보드 (드래프트)
 
 폴라리스오피스/엑셀에서 쓰는 가계부 `.xlsx` 를 올리면 통계·패턴을 보여 주는 웹앱입니다.
-빌드 없는 정적 사이트(HTML·CSS·JS, 외부 라이브러리 0개)라 Vercel에 그대로 올릴 수 있습니다.
+화면은 빌드 없는 정적 파일(HTML·CSS·JS)이고, 데이터 저장용 API 하나(`api/data.js`, Vercel Blob)가 있습니다.
 
 ## 읽는 범위
 
@@ -23,18 +23,23 @@
 | 패턴 분석 | 사용처 TOP 15, 요일별 생활비, 월중 시기별 소비, 항목 추적(쿠팡·차지비 등 키워드별 월 합계), 고정비 항목, 입금 구성 |
 | 데이터 | 사용/제외한 시트 목록, 목표잔액 설정, 데이터 삭제 |
 
-## 데이터 보관
+## 데이터 보관 · 기기 간 동기화
 
-- 엑셀 파일은 **서버로 보내지 않습니다**. 브라우저에서 읽어 그 기기의 localStorage 에만 저장합니다.
-- 엑셀을 고친 뒤 다시 **엑셀 불러오기** 하면 전체가 새로 반영됩니다.
-- 저장소에 가계부 파일을 올리지 마세요(`.gitignore` 에 `*.xlsx` 포함).
+- 데이터는 **Vercel Blob 비공개 저장소** 한 곳(`budget/data.json`)에 있습니다. 아이폰·아이패드·PC 모두 같은 데이터를 봅니다.
+- 폴라리스에서 엑셀을 고친 뒤 **아무 기기에서나 「엑셀 올리기」 한 번** → 서버에 저장 → 다른 기기는 앱을 열거나 다시 돌아올 때 자동으로 최신본을 받아 옵니다(↻ 버튼으로 수동 새로고침).
+- 엑셀은 브라우저에서 읽어 거래 목록(JSON)만 서버로 보냅니다. 목표잔액·항목 추적 설정도 함께 동기화됩니다.
+- 각 기기에는 마지막으로 받은 사본이 남아 있어 오프라인에서도 볼 수 있습니다.
+- 접근 제한: Vercel 배포 보호(Vercel 로그인)로 계정 주인만 열 수 있습니다. 환경 변수 `BUDGET_PASSCODE` 를 넣으면 API가 `x-passcode` 헤더도 확인합니다(앱 쪽 입력 화면은 아직 없음).
+- **이 저장소는 공개 저장소이므로 가계부 파일·데이터를 커밋하지 마세요.** (`.gitignore` 에 `*.xlsx`, `api/_seed.json` 포함)
+- `api/_seed.json` 이 배포에 들어 있으면, 저장소가 비어 있을 때 한 번만 그 내용을 저장소로 옮깁니다(첫 배포용).
 
 ## Vercel 배포
 
 1. Vercel → Add New → Project → 이 GitHub 저장소 선택
 2. **Root Directory** 를 `budget-dashboard` 로 지정
 3. Framework Preset: **Other**, Build Command·Output Directory 는 비워 둠 → Deploy
+4. Storage → Blob 저장소(Private)를 만들어 프로젝트에 연결 (`BLOB_READ_WRITE_TOKEN` 자동 설정)
 
 `vercel.json` 에 검색엔진 노출 방지(noindex)와 보안 헤더가 들어 있습니다.
 
-로컬 확인: `cd budget-dashboard && python3 -m http.server 8000` → http://localhost:8000
+로컬 확인: `vercel dev` (API 포함). 정적 서버만 띄우면 이 기기 사본으로만 동작합니다.

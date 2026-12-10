@@ -43,7 +43,9 @@
     JSON.parse(localStorage.getItem(LS_PREF) || '{}')
   );
   const savePref = () => localStorage.setItem(LS_PREF, JSON.stringify(pref));
-  let data = JSON.parse(localStorage.getItem(LS_DATA) || 'null'); // { tx, meta }
+  let data = JSON.parse(localStorage.getItem(LS_DATA) || 'null'); // { tx, meta } — 서버 데이터의 이 기기 사본(오프라인용)
+  let etag = localStorage.getItem(LS_DATA + ':etag') || '';
+  let sync = { state: 'idle', msg: '' }; // idle | loading | ok | offline | error
   let S = null; // 계산 결과
 
   const today = new Date();
@@ -98,6 +100,67 @@
   const completeOf = (ms) => ms.filter((m) => !S.byMonth.get(m).partial);
   const stat = (m) => S.byMonth.get(m);
 
+  /* ---------- 서버 동기화 ---------- */
+  // 데이터는 Vercel 서버(비공개 Blob) 한 곳에 있고, 아이폰·아이패드는 열 때마다 최신본을 받아 옵니다.
+  function setSync(state, msg = '') {
+    sync = { state, msg };
+    const b = $('#sync-badge');
+    if (!b) return;
+    b.dataset.state = state;
+    b.textContent = { loading: '동기화 중…', ok: '최신', offline: '오프라인 사본', error: '동기화 실패', idle: '' }[state] + (msg ? ` · ${msg}` : '');
+  }
+  function keepLocal(d, tag) {
+    data = d; etag = tag || '';
+    try { localStorage.setItem(LS_DATA, JSON.stringify(d)); localStorage.setItem(LS_DATA + ':etag', etag); } catch (e) { /* 저장 공간 부족 시 무시 */ }
+    applySettings();
+  }
+  function applySettings() {
+    const st = data && data.meta && data.meta.settings;
+    if (!st) return;
+    if (st.target >= 0) pref.target = st.target;
+    if (Array.isArray(st.trackers)) pref.trackers = st.trackers.slice();
+  }
+  async function pull(quiet) {
+    if (!quiet) setSync('loading');
+    try {
+      const r = await fetch('/api/data', { headers: etag && data ? { 'If-None-Match': etag } : {}, cache: 'no-store' });
+      if (r.status === 304) { setSync('ok', savedLabel()); return false; }
+      if (r.status === 404) { setSync('ok', '서버에 데이터 없음'); return false; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      keepLocal(d, r.headers.get('ETag'));
+      setSync('ok', savedLabel());
+      return true;
+    } catch (e) {
+      console.warn('pull 실패', e);
+      setSync(data ? 'offline' : 'error', data ? savedLabel() : '서버에 연결할 수 없습니다');
+      return false;
+    }
+  }
+  async function push(d) {
+    setSync('loading', '서버에 저장 중');
+    const r = await fetch('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+    if (!r.ok) throw new Error('서버 저장 실패 (HTTP ' + r.status + ')');
+    const res = await r.json();
+    d.meta.savedAt = res.savedAt;
+    keepLocal(d, res.etag);
+    setSync('ok', savedLabel());
+  }
+  function savedLabel() {
+    const t = data && data.meta && (data.meta.savedAt || data.meta.at);
+    if (!t) return '';
+    const d = new Date(t);
+    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 업데이트`;
+  }
+  let settingsTimer;
+  function saveSettings() {
+    savePref();
+    if (!data) return;
+    data.meta.settings = { target: pref.target, trackers: pref.trackers };
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => push(data).catch((e) => setSync('error', e.message)), 800);
+  }
+
   /* ---------- 데이터 불러오기 ---------- */
   async function importFile(file) {
     const status = $('#import-status');
@@ -107,18 +170,22 @@
       const sheets = await MiniXlsx.readXlsx(buf);
       const res = BudgetParse.parseWorkbook(sheets);
       if (!res.tx.length) throw new Error('월(YYYYMM) 이름의 시트에서 거래를 찾지 못했습니다.');
-      data = {
+      const next = {
         tx: res.tx,
-        meta: { file: file.name, at: new Date().toISOString(), used: res.sheetsUsed, skipped: res.sheetsSkipped, warnings: res.warnings },
+        meta: { file: file.name, at: new Date().toISOString(), used: res.sheetsUsed, skipped: res.sheetsSkipped, warnings: res.warnings,
+          settings: { target: pref.target, trackers: pref.trackers } },
       };
-      localStorage.setItem(LS_DATA, JSON.stringify(data));
+      status.textContent = '서버에 저장 중…';
+      await push(next); // 서버에 올려야 다른 기기에서도 보입니다
       pref.month = null;
       savePref();
       status.textContent = '';
       boot();
+      toast(`${next.tx.length.toLocaleString()}건 반영 완료 — 다른 기기에서도 바로 보입니다`);
     } catch (e) {
       console.error(e);
       status.textContent = '불러오기 실패: ' + e.message;
+      setSync(data ? 'offline' : 'error', e.message);
       if (data) alert('불러오기 실패: ' + e.message);
     }
   }
@@ -453,7 +520,7 @@
   function renderData() {
     const meta = data.meta;
     $('#data-info').innerHTML = `
-      <p><b>${esc(meta.file)}</b> · ${new Date(meta.at).toLocaleString('ko-KR')} 불러옴 · 거래 ${data.tx.length.toLocaleString()}건 · ${S.months.length}개월 (${monthLong(S.months[0])} ~ ${monthLong(S.months[S.months.length - 1])})</p>
+      <p><b>${esc(meta.file)}</b> · 서버 저장 ${new Date(meta.savedAt || meta.at).toLocaleString('ko-KR')} · 거래 ${data.tx.length.toLocaleString()}건 · ${S.months.length}개월 (${monthLong(S.months[0])} ~ ${monthLong(S.months[S.months.length - 1])})</p>
       <p><b>사용한 시트 (${meta.used.length})</b><br><span class="sheet-list">${meta.used.map(esc).join(', ')}</span></p>
       <p><b>제외한 시트 (${meta.skipped.length})</b> — 월 이름이 아닌 시트는 참고하지 않습니다<br><span class="sheet-list muted">${meta.skipped.map(esc).join(', ') || '없음'}</span></p>
       ${meta.warnings.length ? `<p><b>자동 보정 ${meta.warnings.length}건</b></p><ul class="warn-list">${meta.warnings.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
@@ -507,15 +574,14 @@
     $('#tracker-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const v = $('#tracker-input').value.trim();
-      if (v && !pref.trackers.includes(v)) { pref.trackers.push(v); savePref(); renderTrackers(periodMonths()); }
+      if (v && !pref.trackers.includes(v)) { pref.trackers.push(v); saveSettings(); renderTrackers(periodMonths()); }
       $('#tracker-input').value = '';
     });
-    $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); savePref(); renderTrackers(periodMonths()); });
-    $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; savePref(); } });
-    $('#clear-data').addEventListener('click', () => {
-      if (!confirm('이 브라우저에 저장된 가계부 데이터를 지울까요? (엑셀 원본은 그대로입니다)')) return;
-      localStorage.removeItem(LS_DATA); data = null; boot();
-    });
+    $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
+    $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
+    $('#refresh').addEventListener('click', async () => { if (await pull()) boot(); });
+    // 앱으로 돌아올 때마다(아이폰↔아이패드 전환) 바뀐 게 있으면 새로 받아 옴
+    document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && (await pull(true))) boot(); });
     $('#theme-toggle').addEventListener('click', () => {
       const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
       pref.theme = dark ? 'light' : 'dark'; savePref(); applyTheme();
@@ -534,7 +600,16 @@
     if (data) render();
   }
 
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3500);
+  }
+
   wire();
+  applySettings();
   applyTheme();
-  boot();
+  boot(); // 이 기기 사본으로 먼저 그리고
+  pull().then((changed) => { if (changed || !data) boot(); }); // 서버 최신본 받아서 다시 그림
 })();
