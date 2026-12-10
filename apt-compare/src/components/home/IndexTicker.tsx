@@ -12,7 +12,7 @@ const fmt = (n: number, d = 2) => n.toLocaleString("ko-KR", { minimumFractionDig
 
 /**
  * 홈 맨 위 시장 지표.
- * - 위: 주요 지표 7개 (미국 정규장이 닫혀 있으면 S&P500·나스닥 대신 선물)
+ * - 위: 주요 지표 8개 (비트코인 포함) (미국 정규장이 닫혀 있으면 S&P500·나스닥 대신 선물)
  * - '전체 지표 보기': 국내·미국·선물·아시아·금리·환율·원자재·코인
  * - 갱신: 서버가 알려 주는 주기(장중 15초 · 선물/환율 거래 중 1분 · 모두 쉼 5분), 화면이 보일 때만
  */
@@ -55,7 +55,7 @@ export function IndexTicker() {
 
   const grouped = data.quotes.some((q) => q.group);
   const usLive = data.open.us;
-  const mainKeys = ["kospi", "kosdaq", usLive ? "spx" : "es", usLive ? "nasdaq" : "nq", "usdkrw", "us10y", "vix"];
+  const mainKeys = ["kospi", "kosdaq", usLive ? "spx" : "es", usLive ? "nasdaq" : "nq", "btc", "usdkrw", "us10y", "vix"];
   const main = grouped ? mainKeys.map((k) => byKey.get(k)).filter((q): q is IndexQuote => Boolean(q)) : data.quotes;
 
   return (
