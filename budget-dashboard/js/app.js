@@ -416,6 +416,8 @@
     $('#month-summary').innerHTML = rows.map(([k, v, c, tone]) => `<div class="sum-cell"><div class="kpi-label">${k}</div><div class="sum-val ${tone || ''}">${won(v)}</div>${c}</div>`).join('');
     $('#month-note').textContent = s.partial ? `진행 중인 달입니다 (${today.getMonth() + 1}월 ${today.getDate()}일 기준). 비교는 직전 ${ref.length}개월 평균.` : `비교 기준: 직전 ${ref.length}개월 평균`;
 
+    renderMonthSaved(m, ref);
+
     // 분류별 (이번 달 vs 평균 마커)
     $('#month-cats').innerHTML = hbarList(SPEND_CATS.map((c) => ({
       label: c, value: s.cat[c], valueText: won(s.cat[c]), color: catColor(c), dot: true,
@@ -448,6 +450,37 @@
     });
 
     renderTxTable();
+  }
+
+  /** 월별 상세: 그 달에 모은 돈(입금 − 소비), 그 달까지 누적, 월별 막대 */
+  function renderMonthSaved(m, ref) {
+    const s = stat(m);
+    const cumTo = sum(S.months.filter((x) => x <= m && (!stat(x).partial || x === m)).map((x) => stat(x).balance));
+    const avgRef = ref.length ? avg(ref.map((x) => stat(x).balance)) : null;
+    const rank = S.complete.length && !s.partial ? S.complete.slice().sort((a, b) => stat(b).balance - stat(a).balance).indexOf(m) + 1 : 0;
+    const diffT = s.balance - pref.target;
+    $('#month-saved-stats').innerHTML = `
+      <div class="save-hero">
+        <div class="kpi-label">${monthLong(m)}에 모은 돈${s.partial ? ' (진행 중)' : ''}</div>
+        <div class="save-total ${s.balance < 0 ? 'neg' : ''}">${won(s.balance)}</div>
+        <div class="kpi-sub">입금 ${won(s.income)} − 소비 ${won(s.spend)}</div>
+      </div>
+      <div class="save-sub">
+        <div><div class="kpi-label">이 달까지 누적</div><b class="${cumTo < 0 ? 'neg' : ''}">${won(cumTo)}</b><small>${monthLong(S.months[0])}부터${s.partial ? ' · 진행 중인 이번 달 포함' : ''}</small></div>
+        ${s.partial ? `<div><div class="kpi-label">평균·목표 비교</div><b>—</b><small>진행 중인 달이라 달이 끝나면 비교합니다</small></div>` : ''}
+        ${!s.partial && avgRef !== null ? `<div><div class="kpi-label">직전 ${ref.length}개월 평균과 비교</div><b class="${s.balance - avgRef < 0 ? 'neg' : 'pos'}">${s.balance - avgRef >= 0 ? '+' : ''}${won(s.balance - avgRef)}</b><small>평균 ${won(avgRef)}</small></div>` : ''}
+        ${s.partial ? '' : `<div><div class="kpi-label">목표(${man(pref.target)}) 대비</div><b class="${diffT < 0 ? 'neg' : 'pos'}">${diffT >= 0 ? '+' : ''}${won(diffT)}</b><small>${diffT >= 0 ? '목표 달성' : '목표 미달'}${rank ? ` · 전체 ${S.complete.length}개월 중 ${rank}위` : ''}</small></div>`}
+      </div>`;
+    // 선택한 달을 중심으로 최근 12개월 막대 (선택한 달만 진하게)
+    const i = S.months.indexOf(m);
+    const from = Math.max(0, Math.min(i - 6, S.months.length - 12));
+    const ms = S.months.slice(from, from + 12);
+    Charts.signedBars($('#chart-month-saved'), {
+      labels: ms.map(monthLabel), values: ms.map((x) => stat(x).balance), faded: ms.map((x) => x !== m),
+      posColor: 'var(--pos)', negColor: 'var(--neg)', ref: { value: pref.target, label: `목표 ${man(pref.target)}` },
+      fmtAxis: axisMan, height: 200, onClick: (k) => { pref.month = ms[k]; savePref(); renderMonth(); },
+      tipHtml: (k) => { const t = stat(ms[k]); return `<div class="tip-title">${monthLong(ms[k])}${t.partial ? ' (진행 중)' : ''}</div><div class="tip-row"><span>모은 돈</span><b>${won(t.balance)}</b></div>`; },
+    });
   }
 
   let txFilter = { cat: '', q: '' };
