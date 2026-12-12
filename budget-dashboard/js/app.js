@@ -651,7 +651,7 @@
       pref.theme = dark ? 'light' : 'dark'; savePref(); applyTheme();
     });
     let rt;
-    window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => data && render(), 150); });
+    window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => data && S && render(), 150); });
   }
   function stepMonth(k) {
     const i = S.months.indexOf(pref.month) + k;
@@ -661,7 +661,7 @@
   function applyTheme() {
     if (pref.theme) document.documentElement.dataset.theme = pref.theme;
     else delete document.documentElement.dataset.theme;
-    if (data) render();
+    if (data && S) render(); // 첫 계산(boot) 전에는 그리지 않음 — 다시 열 때 멈추던 원인
   }
 
   let toastTimer;
@@ -670,6 +670,15 @@
     t.textContent = msg; t.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3500);
   }
+
+  // 예기치 못한 오류는 화면에 표시 (빈 화면으로 멈추지 않게)
+  function showFatal(msg) {
+    const t = $('#toast');
+    t.textContent = '화면을 그리다 오류가 났어요: ' + (msg || '알 수 없음') + ' — ↻ 버튼을 눌러 보세요';
+    t.hidden = false;
+  }
+  window.addEventListener('error', (e) => showFatal(e.message));
+  window.addEventListener('unhandledrejection', (e) => showFatal(e.reason && e.reason.message));
 
   wire();
   applySettings();
