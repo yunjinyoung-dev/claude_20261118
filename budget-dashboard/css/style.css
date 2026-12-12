@@ -271,3 +271,14 @@ body.dragging .drag-overlay { display: grid; }
 .brand { flex: 1; }
 .sync { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 @media (max-width: 560px) { .top-actions .btn.primary { padding: 0 10px; } .top-actions { gap: 6px; flex: none; } }
+
+/* 모은 돈 */
+.savings { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 16px; align-items: center; }
+.savings-stats { display: grid; gap: 14px; }
+.save-total { font-size: 32px; font-weight: 750; letter-spacing: -.03em; color: var(--pos); line-height: 1.2; margin: 2px 0; }
+.save-total.neg { color: var(--neg); }
+.save-sub { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+.save-sub > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 8px; }
+.save-sub b { font-size: 15px; text-align: right; }
+.save-sub small { grid-column: 1 / -1; }
+@media (max-width: 760px) { .savings { grid-template-columns: 1fr; } .save-total { font-size: 28px; } }

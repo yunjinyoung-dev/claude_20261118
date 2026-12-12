@@ -26,7 +26,7 @@
     const a = Math.abs(v);
     return (a >= 100 ? Math.round(v).toLocaleString('ko-KR') : a >= 10 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, '')) + '만';
   };
-  const axisMan = (n) => (n === 0 ? '0' : man(n));
+  const axisMan = (n) => (n === 0 ? '0' : Math.abs(n) >= 1e8 ? +(n / 1e8).toFixed(1) + '억' : man(n));
   const pct = (n, digits = 0) => (n > 0 ? '+' : '') + (n * 100).toFixed(digits) + '%';
   const share = (n) => (n * 100).toFixed(0) + '%';
   const monthLabel = (m) => `${m.slice(2, 4)}.${m.slice(5)}`;
@@ -239,6 +239,8 @@
       latest ? kpi(`최근 마감월 (${monthLabel(latest)})`, won(stat(latest).spend), latestVsAvg === null ? '' : `직전 12개월 평균 대비 ${pct(latestVsAvg)}`, latestVsAvg > 0.1 ? 'neg' : latestVsAvg < -0.1 ? 'pos' : '') : '',
     ].join('');
 
+    renderSavings(ms, done);
+
     $('#insights').innerHTML = insights(ms).map((t) => `<li>${t}</li>`).join('') || '<li>분석할 데이터가 부족합니다.</li>';
 
     // 월별 소비 구성
@@ -272,6 +274,35 @@
     // 표 보기
     $('#month-table').innerHTML = `<thead><tr><th>월</th>${SPEND_CATS.map((c) => `<th class="num">${c}</th>`).join('')}<th class="num">소비</th><th class="num">입금</th><th class="num">잔액</th></tr></thead><tbody>${
       ms.slice().reverse().map((m) => { const s = stat(m); return `<tr data-m="${m}"><td><a href="#" data-go="${m}">${monthLabel(m)}</a>${s.partial ? ' <small>진행 중</small>' : ''}</td>${SPEND_CATS.map((c) => `<td class="num">${s.cat[c].toLocaleString()}</td>`).join('')}<td class="num b">${s.spend.toLocaleString()}</td><td class="num">${s.income.toLocaleString()}</td><td class="num ${s.balance < 0 ? 'neg' : ''}">${s.balance.toLocaleString()}</td></tr>`; }).join('')}</tbody>`;
+  }
+  /** 모은 돈 = 마감된 달의 (입금 − 소비) 누적. 진행 중인 달은 따로 표시 */
+  function renderSavings(ms, done) {
+    const all = S.complete;
+    const total = sum(all.map((m) => stat(m).balance));
+    const periodSaved = sum(done.map((m) => stat(m).balance));
+    const cur = S.months.filter((m) => stat(m).partial);
+    const curBal = sum(cur.map((m) => stat(m).balance));
+    const best = all.slice().sort((a, b) => stat(b).balance - stat(a).balance)[0];
+    const periodName = { '12m': '최근 12개월', all: '전체 기간' }[pref.period] || `${pref.period}년`;
+    $('#savings-stats').innerHTML = `
+      <div class="save-hero">
+        <div class="kpi-label">지금까지 모은 돈</div>
+        <div class="save-total ${total < 0 ? 'neg' : ''}">${won(total)}</div>
+        <div class="kpi-sub">${all.length ? `${monthLong(all[0])} ~ ${monthLong(all[all.length - 1])} · ${all.length}개월 (입금 − 소비 누적)` : ''}</div>
+      </div>
+      <div class="save-sub">
+        <div><div class="kpi-label">${periodName}에 모은 돈</div><b class="${periodSaved < 0 ? 'neg' : ''}">${won(periodSaved)}</b><small>${done.length}개월 · 월평균 ${man(done.length ? periodSaved / done.length : 0)}</small></div>
+        ${cur.length ? `<div><div class="kpi-label">이번 달 진행 중</div><b class="${curBal < 0 ? 'neg' : ''}">${won(curBal)}</b><small>누적에는 달 마감 후 반영</small></div>` : ''}
+        ${best ? `<div><div class="kpi-label">가장 많이 모은 달</div><b>${won(stat(best).balance)}</b><small>${monthLong(best)}</small></div>` : ''}
+      </div>`;
+    let acc = 0;
+    const cum = all.map((m) => (acc += stat(m).balance));
+    Charts.lineChart($('#chart-saved'), {
+      labels: all.map(monthLabel), height: 200,
+      series: [{ label: '누적', color: 'var(--pos)', values: cum }],
+      fmtAxis: axisMan, fmtVal: won,
+      tipTitle: (i) => `${monthLong(all[i])}까지 (그 달 ${won(stat(all[i]).balance)})`,
+    });
   }
   function kpi(label, value, sub, tone = '') {
     return `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value ${tone}">${value}</div><div class="kpi-sub">${sub}</div></div>`;

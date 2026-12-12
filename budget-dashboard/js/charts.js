@@ -74,7 +74,9 @@
   function xLabels(f, labels, xCenter, every) {
     const g = el('g', { class: 'axis' }, f.svg);
     labels.forEach((lab, i) => {
-      if (i % every !== 0 && i !== labels.length - 1) return;
+      const last = labels.length - 1;
+      if (i % every !== 0 && i !== last) return;
+      if (i === last && i % every !== 0 && last % every < every * 0.6) return; // 직전 눈금과 겹치면 마지막 생략
       const t = el('text', { x: xCenter(i), y: f.height - f.m.b + 18, 'text-anchor': 'middle', class: 'tick' }, g);
       t.textContent = lab;
     });
@@ -167,7 +169,7 @@
    * @param opts { labels, series:[{label,color,values,dim}], fmtAxis, fmtVal, height }
    */
   function lineChart(container, opts) {
-    const f = frame(container, opts.height || 240, { t: 14, r: 64, b: 28, l: 52 });
+    const f = frame(container, opts.height || 240, { t: 14, r: opts.series.length > 1 ? 64 : 16, b: 28, l: 52 });
     const n = opts.labels.length;
     const all = opts.series.flatMap((s) => s.values.filter((v) => v !== null && v !== undefined));
     const ticks = niceTicks(Math.min(0, ...all), Math.max(1, ...all));
@@ -186,7 +188,7 @@
       el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: s.dim ? 'line dim' : 'line' }, f.svg);
       if (last >= 0) {
         el('circle', { cx: x(last), cy: y(s.values[last]), r: 4, fill: s.color, class: 'end-dot' }, f.svg);
-        ends.push({ y: y(s.values[last]), x: x(last), label: s.label });
+        if (opts.series.length > 1) ends.push({ y: y(s.values[last]), x: x(last), label: s.label }); // 계열이 하나면 이름표 생략
       }
     }
     // 끝점 이름표 (겹치면 아래로 밀기)
