@@ -1,9 +1,10 @@
 // 가계부 데이터 저장소 (Vercel Blob, 비공개)
 // GET  /api/data  → 저장된 데이터(JSON). If-None-Match 로 바뀌지 않았으면 304
 // PUT  /api/data  → 앱에서 엑셀을 읽어 만든 JSON 을 저장 (모든 기기가 같은 데이터를 봄)
+// POST /api/data  → 웹에서 입력한 거래 한 건 추가·수정·삭제 {op:'add'|'update'|'delete', tx|id}
+//                   서버의 최신본에 적용하므로 아이폰·아이패드에서 동시에 입력해도 서로 덮어쓰지 않음
 // 접근 제한은 Vercel 배포 보호(Vercel 로그인)로 합니다. BUDGET_PASSCODE 가 설정돼 있으면 x-passcode 헤더도 확인합니다.
 import { get, put } from '@vercel/blob';
-import { readFile } from 'node:fs/promises';
 
 const PATH = 'budget/data.json';
 const MAX = 4 * 1024 * 1024;
@@ -11,6 +12,35 @@ const MAX = 4 * 1024 * 1024;
 function passOk(req) {
   const need = process.env.BUDGET_PASSCODE;
   return !need || req.headers['x-passcode'] === need;
+}
+
+const CATS = ['고정', '일반', '외식배달', '우주', '특수', '여행', '입금'];
+function cleanTx(t) {
+  if (!t || typeof t !== 'object') return null;
+  const date = String(t.date || '');
+  const amt = Math.round(Number(t.amt));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isFinite(amt) || amt === 0 || Math.abs(amt) > 1e10) return null;
+  if (!CATS.includes(t.cat)) return null;
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  return {
+    id: str(t.id, 60) || `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    sheet: date.slice(0, 4) + date.slice(5, 7),
+    month: date.slice(0, 7),
+    date, amt,
+    desc: str(t.desc, 100),
+    tag: str(t.tag, 30),
+    cat: t.cat,
+    memo: str(t.memo, 300),
+    order: Number(t.order) || Date.now(),
+    src: 'web',
+    createdAt: str(t.createdAt, 40) || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+async function readCurrent() {
+  const r = await get(PATH, { access: 'private', useCache: false });
+  if (!r) return { data: null, etag: null };
+  return { data: JSON.parse(await new Response(r.stream).text()), etag: r.blob.etag };
 }
 
 async function readBody(req) {
@@ -33,23 +63,36 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const inm = req.headers['if-none-match'];
       const r = await get(PATH, { access: 'private', useCache: false, ...(inm ? { ifNoneMatch: inm } : {}) });
-      if (!r) {
-        // 첫 실행: 배포에 함께 넣은 초기 데이터(_seed.json, 저장소에는 커밋하지 않음)가 있으면 저장소로 옮김
-        const seed = await readFile(new URL('./_seed.json', import.meta.url), 'utf8').catch(() => null);
-        if (!seed) return res.status(404).json({ empty: true });
-        const out = await put(PATH, seed, { access: 'private', allowOverwrite: false, addRandomSuffix: false, contentType: 'application/json' })
-          .catch(() => null);
-        if (out && out.etag) res.setHeader('ETag', out.etag);
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        return res.status(200).send(seed);
-      }
+      if (!r) return res.status(404).json({ empty: true });
       res.setHeader('ETag', r.blob.etag);
       if (r.statusCode === 304) return res.status(304).end();
       const text = await new Response(r.stream).text();
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       return res.status(200).send(text);
     }
-    if (req.method === 'PUT' || req.method === 'POST') {
+    if (req.method === 'POST') {
+      const body = JSON.parse(await readBody(req));
+      const { data, etag: prevEtag } = await readCurrent();
+      if (!data) return res.status(409).json({ error: 'no data' });
+      let tx = null;
+      if (body.op === 'add' || body.op === 'update') {
+        tx = cleanTx(body.tx);
+        if (!tx) return res.status(400).json({ error: 'invalid tx' });
+        const i = data.tx.findIndex((x) => x.id === tx.id);
+        if (body.op === 'update') {
+          if (i < 0) return res.status(404).json({ error: 'not found' });
+          if (data.tx[i].src !== 'web') return res.status(403).json({ error: 'excel row' });
+          data.tx[i] = tx;
+        } else if (i < 0) data.tx.push(tx);
+      } else if (body.op === 'delete') {
+        const i = data.tx.findIndex((x) => x.id === body.id && x.src === 'web');
+        if (i >= 0) data.tx.splice(i, 1);
+      } else return res.status(400).json({ error: 'op' });
+      data.meta.savedAt = new Date().toISOString();
+      const out = await put(PATH, JSON.stringify(data), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
+      return res.status(200).json({ ok: true, tx, prevEtag, etag: out.etag || null, savedAt: data.meta.savedAt });
+    }
+    if (req.method === 'PUT') {
       const text = await readBody(req);
       const data = JSON.parse(text);
       if (!data || !Array.isArray(data.tx) || !data.tx.length || !data.meta) return res.status(400).json({ error: 'invalid' });
@@ -58,7 +101,7 @@ export default async function handler(req, res) {
       const out = await put(PATH, body, { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
       return res.status(200).json({ ok: true, savedAt: data.meta.savedAt, etag: out.etag || null, count: data.tx.length });
     }
-    res.setHeader('Allow', 'GET, PUT');
+    res.setHeader('Allow', 'GET, PUT, POST');
     return res.status(405).end();
   } catch (e) {
     console.error(e);

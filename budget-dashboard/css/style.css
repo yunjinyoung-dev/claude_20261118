@@ -282,3 +282,27 @@ body.dragging .drag-overlay { display: grid; }
 .save-sub b { font-size: 15px; text-align: right; }
 .save-sub small { grid-column: 1 / -1; }
 @media (max-width: 760px) { .savings { grid-template-columns: 1fr; } .save-total { font-size: 28px; } }
+
+/* 내역 입력 */
+.fab {
+  position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); z-index: 50;
+  width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--primary); color: var(--primary-ink);
+  font-size: 28px; line-height: 1; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+}
+.sheet {
+  border: 0; padding: 0; margin: auto auto 0; width: min(520px, 100%); max-height: 92vh;
+  border-radius: 20px 20px 0 0; background: var(--surface); color: var(--text);
+}
+@media (min-width: 640px) { .sheet { margin: auto; border-radius: 20px; } }
+.sheet::backdrop { background: rgba(0, 0, 0, .35); }
+.sheet form { padding: 16px 18px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 12px; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.field.wide { max-width: none; margin: 0; }
+.field.wide input { height: 44px; width: 100%; }
+.preview { color: var(--primary); font-weight: 600; min-height: 1em; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn-row .grow { flex: 1; }
+.sheet .btn { height: 44px; }
+.table.tx tr[data-id] { cursor: pointer; }
+.web-badge { font-size: 10px; padding: 0 5px; border-radius: 4px; background: var(--primary); color: var(--primary-ink); vertical-align: 1px; }
+.view { padding-bottom: 96px; }

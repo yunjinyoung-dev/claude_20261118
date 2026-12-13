@@ -182,11 +182,49 @@
         <p class="hint">폴라리스에서 엑셀을 고친 뒤, 아무 기기에서나 <b>엑셀 올리기</b>로 한 번만 올리면 모든 기기에 반영됩니다. 다른 기기는 앱을 열거나 다시 돌아올 때 자동으로 최신본을 받아 옵니다.</p>
       </section>
       <section class="card">
+        <h2>엑셀로 내보내기</h2>
+        <p class="hint">가계부 월 시트와 같은 모양(B 기준일자 · C 금액 · D 사유 · E 참고 · F 메모)으로 받습니다. 웹 입력분을 받아 폴라리스 월 시트에 붙여 넣으면 됩니다.</p>
+        <div class="btn-row">
+          <button id="export-web" class="btn primary" type="button">웹 입력분만 받기</button>
+          <button id="export-all" class="btn" type="button">전체 받기 (월별 시트 + 요약 수식)</button>
+        </div>
+      </section>
+      <section class="card">
         <h2>설정</h2>
         <label class="field">목표잔액 (원)<input id="target-input" type="number" step="10000" min="0"></label>
       </section>
     </main>
   </div>
+
+  <button id="fab" class="fab" type="button" aria-label="내역 추가" hidden>＋</button>
+
+  <dialog id="entry" class="sheet">
+    <form id="entry-form" method="dialog" autocomplete="off">
+      <div class="sheet-head"><h2 id="entry-title">내역 추가</h2><button id="entry-cancel" type="button" class="btn icon" aria-label="닫기">✕</button></div>
+      <label class="field wide">날짜<input name="date" type="date" required></label>
+      <label class="field wide">금액<input name="amount" inputmode="text" placeholder="12000, 1.2만, 4500*3" required><small id="entry-preview" class="preview"></small></label>
+      <label class="field wide">사유<input name="desc" list="desc-list" placeholder="예: 쿠팡, 진영월급"><datalist id="desc-list"></datalist></label>
+      <div class="field wide">참고
+        <div id="entry-tags" class="pills">
+          <button type="button" class="pill" data-tag="">없음</button>
+          <button type="button" class="pill" data-tag="고정">고정</button>
+          <button type="button" class="pill" data-tag="특수">특수</button>
+          <button type="button" class="pill" data-tag="외식배달">외식배달</button>
+          <button type="button" class="pill" data-tag="우주">우주</button>
+          <button type="button" class="pill" data-tag="여행">여행</button>
+          <button type="button" class="pill" data-tag="입금">입금</button>
+        </div>
+      </div>
+      <label class="field wide">메모<input name="memo" placeholder="선택"></label>
+      <p id="entry-msg" class="status" aria-live="polite"></p>
+      <div class="btn-row">
+        <button id="entry-delete" type="button" class="btn danger" hidden>삭제</button>
+        <span class="grow"></span>
+        <button id="entry-more" type="button" class="btn">저장 후 계속</button>
+        <button type="submit" class="btn primary">저장</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>

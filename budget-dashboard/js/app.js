@@ -170,8 +170,11 @@
       const sheets = await MiniXlsx.readXlsx(buf);
       const res = BudgetParse.parseWorkbook(sheets);
       if (!res.tx.length) throw new Error('월(YYYYMM) 이름의 시트에서 거래를 찾지 못했습니다.');
+      await pull(true); // 다른 기기에서 웹으로 입력한 최신 내역까지 받아 와서 합침
+      const web = data ? data.tx.filter((t) => t.src === 'web') : [];
+      const merged = mergeWeb(res.tx, web);
       const next = {
-        tx: res.tx,
+        tx: res.tx.concat(merged.keep).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0))),
         meta: { file: file.name, at: new Date().toISOString(), used: res.sheetsUsed, skipped: res.sheetsSkipped, warnings: res.warnings,
           settings: { target: pref.target, trackers: pref.trackers } },
       };
@@ -181,13 +184,177 @@
       savePref();
       status.textContent = '';
       boot();
-      toast(`${next.tx.length.toLocaleString()}건 반영 완료 — 다른 기기에서도 바로 보입니다`);
+      toast(`엑셀 ${res.tx.length.toLocaleString()}건 반영` + (web.length ? ` · 웹 입력 ${merged.keep.length}건 유지${merged.matched ? `, 엑셀에 옮긴 ${merged.matched}건 정리` : ''}` : '') + ' — 모든 기기에 반영됩니다');
     } catch (e) {
       console.error(e);
       status.textContent = '불러오기 실패: ' + e.message;
       setSync(data ? 'offline' : 'error', e.message);
       if (data) alert('불러오기 실패: ' + e.message);
     }
+  }
+
+  /* ---------- 웹에서 내역 입력 ---------- */
+  // 웹 입력분은 src:'web' 으로 표시되고, 엑셀을 올릴 때 엑셀에 없는 것만 남깁니다.
+  const TAGS = ['', '고정', '특수', '외식배달', '우주', '여행', '입금']; // '' = 참고 없음(일반)
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const isoToday = () => `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+
+  /** 금액 입력: 12000, 1.2만, 5천, 4500*3, =4500*3+2000 */
+  function parseAmount(raw) {
+    let s = String(raw || '').replace(/[\s,₩원]/g, '').replace(/^=/, '');
+    if (!s) return { error: '금액을 입력하세요' };
+    s = s.replace(/(\d+(?:\.\d+)?)만/g, '($1*10000)').replace(/(\d+(?:\.\d+)?)천/g, '($1*1000)').replace(/[x×]/gi, '*').replace(/÷/g, '/');
+    if (!/^[\d.+\-*/()]+$/.test(s)) return { error: '숫자, 만·천, + - * / 만 쓸 수 있어요' };
+    let i = 0;
+    const num = () => { const m = /^\d+(?:\.\d+)?|^\.\d+/.exec(s.slice(i)); if (!m) throw 0; i += m[0].length; return parseFloat(m[0]); };
+    const atom = () => { if (s[i] === '(') { i++; const v = expr(); if (s[i++] !== ')') throw 0; return v; } if (s[i] === '-') { i++; return -atom(); } return num(); };
+    const term = () => { let v = atom(); while (s[i] === '*' || s[i] === '/') { const o = s[i++]; const r = atom(); v = o === '*' ? v * r : v / r; } return v; };
+    const expr = () => { let v = term(); while (s[i] === '+' || s[i] === '-') { const o = s[i++]; const r = term(); v = o === '+' ? v + r : v - r; } return v; };
+    try {
+      const v = expr();
+      if (i !== s.length || !isFinite(v)) throw 0;
+      const a = Math.round(v);
+      if (a === 0) return { error: '0원은 저장할 수 없어요' };
+      return { amount: a, calc: /[+\-*/()]/.test(s) };
+    } catch (e) { return { error: '금액 식을 이해하지 못했어요' }; }
+  }
+
+  let editing = null; // 수정 중인 거래 id
+  function openEntry(t) {
+    editing = t ? t.id : null;
+    const f = $('#entry-form');
+    f.reset();
+    $('#entry-title').textContent = t ? '내역 수정' : '내역 추가';
+    $('#entry-delete').hidden = !t;
+    $('#entry-more').hidden = !!t;
+    f.date.value = t ? t.date : (entryLastDate || isoToday());
+    f.amount.value = t ? t.amt : '';
+    f.desc.value = t ? t.desc : '';
+    f.memo.value = t ? t.memo : '';
+    setTag(t ? (t.cat === '일반' ? '' : t.cat) : '');
+    $('#entry-preview').textContent = '';
+    $('#entry-msg').textContent = '';
+    // 사유 자동완성: 최근에 자주 쓴 순서
+    const cnt = new Map();
+    for (const x of data.tx.slice(-1500)) if (x.desc) cnt.set(x.desc, (cnt.get(x.desc) || 0) + 1);
+    $('#desc-list').innerHTML = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 200).map(([d]) => `<option value="${esc(d)}">`).join('');
+    $('#entry').showModal();
+    if (!t) setTimeout(() => f.amount.focus(), 60);
+  }
+  let entryLastDate = '';
+  function setTag(tag) {
+    $('#entry-form').dataset.tag = tag;
+    $$('#entry-tags .pill').forEach((b) => b.classList.toggle('on', b.dataset.tag === tag));
+  }
+  /** 사유를 입력하면 같은 사유의 마지막 참고값을 자동 선택 */
+  function guessTag(desc) {
+    if (!desc) return;
+    for (let i = data.tx.length - 1; i >= 0; i--) {
+      const x = data.tx[i];
+      if (x.desc === desc) { setTag(x.cat === '일반' ? '' : x.cat); return; }
+    }
+  }
+  async function saveEntry(keepOpen) {
+    const f = $('#entry-form');
+    const a = parseAmount(f.amount.value);
+    if (a.error) { $('#entry-msg').textContent = a.error; f.amount.focus(); return; }
+    if (!f.date.value) { $('#entry-msg').textContent = '날짜를 고르세요'; return; }
+    const tag = f.dataset.tag || '';
+    const prev = editing && data.tx.find((x) => x.id === editing);
+    const tx = {
+      id: editing || undefined,
+      date: f.date.value, amt: a.amount, desc: f.desc.value.trim(),
+      tag, cat: tag || '일반', memo: f.memo.value.trim(),
+      createdAt: prev ? prev.createdAt : undefined,
+    };
+    $('#entry-msg').textContent = '저장 중…';
+    try {
+      const saved = await txOp(editing ? 'update' : 'add', { tx });
+      entryLastDate = tx.date;
+      toast(`${saved.desc || '내역'} ${won(saved.amt)} ${editing ? '수정' : '저장'}했어요`);
+      if (keepOpen) { // 계속 입력: 날짜는 그대로, 나머지 비움
+        f.amount.value = ''; f.desc.value = ''; f.memo.value = ''; setTag('');
+        $('#entry-preview').textContent = ''; $('#entry-msg').textContent = ''; f.amount.focus();
+      } else $('#entry').close();
+    } catch (e) { $('#entry-msg').textContent = e.message; }
+  }
+  /** 서버에 한 건 반영 후 이 기기 사본도 같게 맞춤 */
+  async function txOp(op, payload) {
+    setSync('loading', '저장 중');
+    const r = await fetch('/api/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...payload }) })
+      .catch(() => { throw new Error('서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.'); });
+    if (!r.ok) throw new Error('저장 실패 (HTTP ' + r.status + ')');
+    const res = await r.json();
+    const stale = res.prevEtag && etag && res.prevEtag !== etag; // 다른 기기에서 바뀐 게 있었음
+    if (op === 'delete') data.tx = data.tx.filter((x) => x.id !== payload.id);
+    else {
+      const i = data.tx.findIndex((x) => x.id === res.tx.id);
+      if (i >= 0) data.tx[i] = res.tx; else data.tx.push(res.tx);
+      data.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0)));
+    }
+    data.meta.savedAt = res.savedAt;
+    if (stale) { etag = ''; await pull(true); } // 다른 기기 변경분까지 통째로 다시 받음
+    else keepLocal(data, res.etag);
+    setSync('ok', savedLabel());
+    const keepMonth = op === 'delete' ? pref.month : res.tx.month;
+    boot();
+    if (pref.tab === 'month' && keepMonth && keepMonth !== pref.month && S.byMonth.has(keepMonth)) { pref.month = keepMonth; savePref(); renderMonth(); }
+    return res.tx;
+  }
+
+  /** 엑셀을 새로 올릴 때: 웹 입력분 중 엑셀에 이미 옮겨 적은 것은 정리, 없는 것은 유지 */
+  function mergeWeb(excelTx, webTx) {
+    const used = new Set();
+    const keep = [];
+    const dayOf = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
+    const norm = (s) => String(s || '').replace(/\s+/g, '');
+    for (const w of webTx) {
+      let best = -1, bestScore = -1;
+      for (let i = 0; i < excelTx.length; i++) {
+        const x = excelTx[i];
+        if (used.has(i) || x.amt !== w.amt) continue;
+        const dd = Math.abs(dayOf(x.date) - dayOf(w.date));
+        if (dd > 3) continue;
+        const score = (norm(x.desc) === norm(w.desc) ? 10 : 0) + (3 - dd);
+        if (score > bestScore) { bestScore = score; best = i; }
+      }
+      if (best >= 0) used.add(best); else keep.push(w);
+    }
+    return { keep, matched: webTx.length - keep.length };
+  }
+
+  /* ---------- 엑셀로 내보내기 (가계부 월 시트와 같은 모양) ---------- */
+  async function exportXlsx(onlyWeb) {
+    const list = data.tx.filter((t) => !onlyWeb || t.src === 'web');
+    if (!list.length) { toast(onlyWeb ? '웹에서 입력한 내역이 없어요' : '내보낼 내역이 없어요'); return; }
+    const byMonth = new Map();
+    for (const t of list) { const k = t.month.replace('-', ''); if (!byMonth.has(k)) byMonth.set(k, []); byMonth.get(k).push(t); }
+    const sheets = [...byMonth.keys()].sort().map((name) => {
+      const rows = [[null, '기준일자', '금액', '사유', '참고(고정 | 특수 | 입금 | 외식배달)', '메모']];
+      let prevDate = '';
+      for (const t of byMonth.get(name)) {
+        const d = Number(t.date.replace(/-/g, ''));
+        rows.push([null, t.date === prevDate ? null : d, t.amt, t.desc, t.tag || (t.cat === '일반' ? null : t.cat), t.memo || null]);
+        prevDate = t.date;
+      }
+      if (!onlyWeb) { // 원본처럼 오른쪽에 요약 수식
+        const put = (r, c, v) => { while (rows.length <= r) rows.push([]); rows[r][c] = v; };
+        const F = (f) => ({ f });
+        [['소비 : ', F('SUMIF($E:$E,"<>입금",$C:$C)')], ['고정 : ', F('SUMIF($E:$E,"=고정",$C:$C)')], ['소비-고정 : ', F('H2-H3')],
+          ['월급 : ', F('SUMIF($D:$D,"*월급*",$C:$C)')], ['입금 : ', F('SUMIF($E:$E,"입금",$C:$C)')], ['잔액 : ', F('H6-H2')]]
+          .forEach(([k, v], i) => { put(i + 1, 6, k); put(i + 1, 7, v); });
+        [['특수 : ', F('SUMIF($E:$E,"=특수",$C:$C)')], null, ['소비-고정-특수:', F('H4-K2')], null, ['외식배달 : ', F('SUMIF($E:$E,"=외식배달",$C:$C)')], null,
+          ['목표잔액 :', pref.target], ['목표잔액-실제잔액 : ', F('H7-K8')]]
+          .forEach((x, i) => { if (x) { put(i + 1, 9, x[0]); put(i + 1, 10, x[1]); } });
+      }
+      return { name, rows, cols: [3, 11, 11, 22, 14, 16, 12, 12, 3, 16, 12] };
+    });
+    const blob = await MiniXlsx.writeXlsx(sheets);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `가계부_${onlyWeb ? '웹입력분' : '전체'}_${isoToday().replace(/-/g, '')}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
   /* ---------- 공통 렌더 ---------- */
@@ -493,7 +660,7 @@
     $('#tx-count').textContent = `${list.length}건 · ${won(sum(list.filter((t) => t.cat !== '입금').map((t) => t.amt)))}${list.some((t) => t.cat === '입금') ? ` (입금 ${won(sum(list.filter((t) => t.cat === '입금').map((t) => t.amt)))} 별도)` : ''}`;
     $('#tx-body').innerHTML = list.map((t) => {
       const [yy, mm, dd] = t.date.split('-').map(Number);
-      return `<tr><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
+      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="empty">내역이 없습니다</td></tr>';
   }
 
@@ -585,6 +752,7 @@
     const meta = data.meta;
     $('#data-info').innerHTML = `
       <p><b>${esc(meta.file)}</b> · 서버 저장 ${new Date(meta.savedAt || meta.at).toLocaleString('ko-KR')} · 거래 ${data.tx.length.toLocaleString()}건 · ${S.months.length}개월 (${monthLong(S.months[0])} ~ ${monthLong(S.months[S.months.length - 1])})</p>
+      <p><b>웹에서 입력한 내역</b> ${data.tx.filter((t) => t.src === 'web').length}건 — 엑셀에 옮겨 적은 뒤 엑셀을 올리면 자동으로 정리됩니다</p>
       <p><b>사용한 시트 (${meta.used.length})</b><br><span class="sheet-list">${meta.used.map(esc).join(', ')}</span></p>
       <p><b>제외한 시트 (${meta.skipped.length})</b> — 월 이름이 아닌 시트는 참고하지 않습니다<br><span class="sheet-list muted">${meta.skipped.map(esc).join(', ') || '없음'}</span></p>
       ${meta.warnings.length ? `<p><b>자동 보정 ${meta.warnings.length}건</b></p><ul class="warn-list">${meta.warnings.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
@@ -606,6 +774,7 @@
   function boot() {
     const has = data && data.tx && data.tx.length;
     $('#empty').hidden = !!has;
+    $('#fab').hidden = !has;
     $('#app').hidden = !has;
     if (!has) return;
     compute();
@@ -643,6 +812,27 @@
     });
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
+    $('#fab').addEventListener('click', () => openEntry(null));
+    $('#entry-tags').addEventListener('click', (e) => { const b = e.target.closest('[data-tag]'); if (b) setTag(b.dataset.tag); });
+    $('#entry-form').amount.addEventListener('input', (e) => {
+      const r = parseAmount(e.target.value);
+      $('#entry-preview').textContent = e.target.value && !r.error && (r.calc || /[만천]/.test(e.target.value)) ? `= ${won(r.amount)}` : '';
+    });
+    $('#entry-form').desc.addEventListener('change', (e) => { if (!editing) guessTag(e.target.value.trim()); });
+    $('#entry-form').addEventListener('submit', (e) => { e.preventDefault(); saveEntry(false); });
+    $('#entry-more').addEventListener('click', () => saveEntry(true));
+    $('#entry-cancel').addEventListener('click', () => $('#entry').close());
+    $('#entry-delete').addEventListener('click', async () => {
+      if (!editing || !confirm('이 내역을 지울까요?')) return;
+      try { await txOp('delete', { id: editing }); $('#entry').close(); toast('지웠어요'); } catch (e) { $('#entry-msg').textContent = e.message; }
+    });
+    $('#tx-body').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+      const t = data.tx.find((x) => x.id === tr.dataset.id); if (!t) return;
+      if (t.src === 'web') openEntry(t); else toast('엑셀에서 온 내역이에요. 엑셀에서 고친 뒤 다시 올려 주세요');
+    });
+    $('#export-web').addEventListener('click', () => exportXlsx(true).catch((e) => alert('내보내기 실패: ' + e.message)));
+    $('#export-all').addEventListener('click', () => exportXlsx(false).catch((e) => alert('내보내기 실패: ' + e.message)));
     $('#refresh').addEventListener('click', async () => { if (await pull()) boot(); });
     // 앱으로 돌아올 때마다(아이폰↔아이패드 전환) 바뀐 게 있으면 새로 받아 옴
     document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && (await pull(true))) boot(); });
