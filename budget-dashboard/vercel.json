@@ -3,6 +3,9 @@
   "functions": {
     "api/data.js": {
       "maxDuration": 30
+    },
+    "api/scan.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

@@ -84,13 +84,18 @@
       entries.set(name.replace(/^\//, ''), { method, data: u8.subarray(start, start + csize) });
       p += 46 + nlen + xlen + clen;
     }
+    const bytes = async (n) => {
+      const e = entries.get(n);
+      if (!e) return null;
+      return e.method === 8 ? inflateRaw(e.data) : e.data;
+    };
     return {
       has: (n) => entries.has(n),
+      names: () => [...entries.keys()],
+      bytes,
       async text(n) {
-        const e = entries.get(n);
-        if (!e) return null;
-        const raw = e.method === 8 ? await inflateRaw(e.data) : e.data;
-        return dec.decode(raw);
+        const raw = await bytes(n);
+        return raw === null ? null : dec.decode(raw);
       },
     };
   }
@@ -303,5 +308,5 @@
     return '﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
   }
 
-  global.MiniXlsx = { writeXlsx, readXlsx, parseCsv, toCsv, decodeText, MIME };
+  global.MiniXlsx = { writeXlsx, readXlsx, parseCsv, toCsv, decodeText, MIME, zip, unzip, esc, unesc, colNum, colName };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,12 +1,15 @@
 // 가계부 데이터 저장소 (Vercel Blob, 비공개)
 // GET  /api/data  → 저장된 데이터(JSON). If-None-Match 로 바뀌지 않았으면 304
 // PUT  /api/data  → 앱에서 엑셀을 읽어 만든 JSON 을 저장 (모든 기기가 같은 데이터를 봄)
-// POST /api/data  → 웹에서 입력한 거래 한 건 추가·수정·삭제 {op:'add'|'update'|'delete', tx|id}
+// POST /api/data  → 웹에서 입력한 거래 추가·수정·삭제 {op:'add'|'update'|'delete'|'addMany', tx|id|txs}
 //                   서버의 최신본에 적용하므로 아이폰·아이패드에서 동시에 입력해도 서로 덮어쓰지 않음
+// GET/PUT /api/data?original=1 → 마지막으로 올린 원본 엑셀(xlsx) 그대로. 내보낼 때 이 파일에 웹 입력분을 끼워 넣음
 // 접근 제한은 Vercel 배포 보호(Vercel 로그인)로 합니다. BUDGET_PASSCODE 가 설정돼 있으면 x-passcode 헤더도 확인합니다.
 import { get, put } from '@vercel/blob';
 
 const PATH = 'budget/data.json';
+const ORIGINAL = 'budget/original.xlsx';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MAX = 4 * 1024 * 1024;
 
 function passOk(req) {
@@ -43,6 +46,17 @@ async function readCurrent() {
   return { data: JSON.parse(await new Response(r.stream).text()), etag: r.blob.etag };
 }
 
+async function readRaw(req) {
+  if (Buffer.isBuffer(req.body)) return req.body;
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX) throw Object.assign(new Error('too large'), { status: 413 });
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
 async function readBody(req) {
   if (typeof req.body === 'string') return req.body;
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return JSON.stringify(req.body);
@@ -60,6 +74,20 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (!passOk(req)) return res.status(401).json({ error: 'passcode' });
   try {
+    const original = /[?&]original=1\b/.test(req.url || '');
+    if (original && req.method === 'GET') {
+      const r = await get(ORIGINAL, { access: 'private', useCache: false });
+      if (!r) return res.status(404).json({ empty: true });
+      const buf = Buffer.from(await new Response(r.stream).arrayBuffer());
+      res.setHeader('Content-Type', XLSX);
+      return res.status(200).send(buf);
+    }
+    if (original && req.method === 'PUT') {
+      const buf = await readRaw(req);
+      if (buf.length < 100 || buf[0] !== 0x50 || buf[1] !== 0x4b) return res.status(400).json({ error: 'not xlsx' });
+      await put(ORIGINAL, buf, { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: XLSX });
+      return res.status(200).json({ ok: true, size: buf.length });
+    }
     if (req.method === 'GET') {
       const inm = req.headers['if-none-match'];
       const r = await get(PATH, { access: 'private', useCache: false, ...(inm ? { ifNoneMatch: inm } : {}) });
@@ -74,8 +102,13 @@ export default async function handler(req, res) {
       const body = JSON.parse(await readBody(req));
       const { data, etag: prevEtag } = await readCurrent();
       if (!data) return res.status(409).json({ error: 'no data' });
-      let tx = null;
-      if (body.op === 'add' || body.op === 'update') {
+      let tx = null, txs = null;
+      if (body.op === 'addMany') {
+        if (!Array.isArray(body.txs) || !body.txs.length || body.txs.length > 200) return res.status(400).json({ error: 'invalid txs' });
+        txs = body.txs.map((t, i) => cleanTx({ ...t, id: undefined, order: Date.now() + i }));
+        if (txs.some((t) => !t)) return res.status(400).json({ error: 'invalid tx', index: txs.findIndex((t) => !t) });
+        data.tx.push(...txs);
+      } else if (body.op === 'add' || body.op === 'update') {
         tx = cleanTx(body.tx);
         if (!tx) return res.status(400).json({ error: 'invalid tx' });
         const i = data.tx.findIndex((x) => x.id === tx.id);
@@ -90,7 +123,7 @@ export default async function handler(req, res) {
       } else return res.status(400).json({ error: 'op' });
       data.meta.savedAt = new Date().toISOString();
       const out = await put(PATH, JSON.stringify(data), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
-      return res.status(200).json({ ok: true, tx, prevEtag, etag: out.etag || null, savedAt: data.meta.savedAt });
+      return res.status(200).json({ ok: true, tx, txs, prevEtag, etag: out.etag || null, savedAt: data.meta.savedAt });
     }
     if (req.method === 'PUT') {
       const text = await readBody(req);

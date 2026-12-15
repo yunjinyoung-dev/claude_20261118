@@ -179,6 +179,12 @@
           settings: { target: pref.target, trackers: pref.trackers } },
       };
       status.textContent = '서버에 저장 중…';
+      // 원본 엑셀도 그대로 보관 → 내보낼 때 이 파일에 웹 입력분을 끼워 넣음
+      if (/\.xlsx$/i.test(file.name)) {
+        const r = await fetch('/api/data?original=1', { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf }).catch(() => null);
+        if (r && r.ok) next.meta.original = { name: file.name, size: buf.byteLength, at: next.meta.at };
+        else console.warn('원본 엑셀 보관 실패', r && r.status);
+      }
       await push(next); // 서버에 올려야 다른 기기에서도 보입니다
       pref.month = null;
       savePref();
@@ -234,14 +240,17 @@
     setTag(t ? (t.cat === '일반' ? '' : t.cat) : '');
     $('#entry-preview').textContent = '';
     $('#entry-msg').textContent = '';
-    // 사유 자동완성: 최근에 자주 쓴 순서
-    const cnt = new Map();
-    for (const x of data.tx.slice(-1500)) if (x.desc) cnt.set(x.desc, (cnt.get(x.desc) || 0) + 1);
-    $('#desc-list').innerHTML = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 200).map(([d]) => `<option value="${esc(d)}">`).join('');
+    fillDescList();
     $('#entry').showModal();
     if (!t) setTimeout(() => f.amount.focus(), 60);
   }
   let entryLastDate = '';
+  /** 사유 자동완성: 최근에 자주 쓴 순서 */
+  function fillDescList() {
+    const cnt = new Map();
+    for (const x of data.tx.slice(-1500)) if (x.desc) cnt.set(x.desc, (cnt.get(x.desc) || 0) + 1);
+    $('#desc-list').innerHTML = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 200).map(([d]) => `<option value="${esc(d)}">`).join('');
+  }
   function setTag(tag) {
     $('#entry-form').dataset.tag = tag;
     $$('#entry-tags .pill').forEach((b) => b.classList.toggle('on', b.dataset.tag === tag));
@@ -288,18 +297,20 @@
     const stale = res.prevEtag && etag && res.prevEtag !== etag; // 다른 기기에서 바뀐 게 있었음
     if (op === 'delete') data.tx = data.tx.filter((x) => x.id !== payload.id);
     else {
-      const i = data.tx.findIndex((x) => x.id === res.tx.id);
-      if (i >= 0) data.tx[i] = res.tx; else data.tx.push(res.tx);
+      for (const t of res.txs || [res.tx]) {
+        const i = data.tx.findIndex((x) => x.id === t.id);
+        if (i >= 0) data.tx[i] = t; else data.tx.push(t);
+      }
       data.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0)));
     }
     data.meta.savedAt = res.savedAt;
     if (stale) { etag = ''; await pull(true); } // 다른 기기 변경분까지 통째로 다시 받음
     else keepLocal(data, res.etag);
     setSync('ok', savedLabel());
-    const keepMonth = op === 'delete' ? pref.month : res.tx.month;
+    const keepMonth = op === 'delete' ? pref.month : (res.tx || res.txs[res.txs.length - 1]).month;
     boot();
     if (pref.tab === 'month' && keepMonth && keepMonth !== pref.month && S.byMonth.has(keepMonth)) { pref.month = keepMonth; savePref(); renderMonth(); }
-    return res.tx;
+    return res.txs || res.tx;
   }
 
   /** 엑셀을 새로 올릴 때: 웹 입력분 중 엑셀에 이미 옮겨 적은 것은 정리, 없는 것은 유지 */
@@ -340,9 +351,11 @@
       if (!onlyWeb) { // 원본처럼 오른쪽에 요약 수식
         const put = (r, c, v) => { while (rows.length <= r) rows.push([]); rows[r][c] = v; };
         const F = (f) => ({ f });
-        [['소비 : ', F('SUMIF($E:$E,"<>입금",$C:$C)')], ['고정 : ', F('SUMIF($E:$E,"=고정",$C:$C)')], ['소비-고정 : ', F('H2-H3')],
-          ['월급 : ', F('SUMIF($D:$D,"*월급*",$C:$C)')], ['입금 : ', F('SUMIF($E:$E,"입금",$C:$C)')], ['잔액 : ', F('H6-H2')]]
+        [['소비 : ', F('SUMIF($E:$E,"<>입금",$C:$C)+SUMIF($E:$E,"",$C:$C)')], ['고정 : ', F('SUMIF($E:$E,"=고정",$C:$C)')], ['소비-고정 : ', F('H2-H3')],
+          ['월급 : ', F('SUMIF($D:$D,"진영월급",$C:$C)+SUMIF($D:$D,"보람월급",$C:$C)')], ['입금 : ', F('SUMIF($E:$E,"입금",$C:$C)')], ['잔액 : ', F('H6-H2')]]
           .forEach(([k, v], i) => { put(i + 1, 6, k); put(i + 1, 7, v); });
+        [['여행', F('SUMIF($E:$E,"=여행",$C:$C)')], ['쿠팡', F('SUMIF($D:$D,"=쿠팡",$C:$C)')], ['우주', F('SUMIF($E:$E,"=우주",$C:$C)')], ['교재교구', F('SUMIF($D:$D,"=교재교구",$C:$C)')]]
+          .forEach(([k, v], i) => { put(i + 10, 6, k); put(i + 10, 7, v); });
         [['특수 : ', F('SUMIF($E:$E,"=특수",$C:$C)')], null, ['소비-고정-특수:', F('H4-K2')], null, ['외식배달 : ', F('SUMIF($E:$E,"=외식배달",$C:$C)')], null,
           ['목표잔액 :', pref.target], ['목표잔액-실제잔액 : ', F('H7-K8')]]
           .forEach((x, i) => { if (x) { put(i + 1, 9, x[0]); put(i + 1, 10, x[1]); } });
@@ -350,11 +363,138 @@
       return { name, rows, cols: [3, 11, 11, 22, 14, 16, 12, 12, 3, 16, 12] };
     });
     const blob = await MiniXlsx.writeXlsx(sheets);
+    download(blob, `가계부_${onlyWeb ? '웹입력분' : '전체'}_${isoToday().replace(/-/g, '')}.xlsx`);
+  }
+
+  /** 마지막으로 올린 원본 엑셀에 웹 입력분을 이어 적어 받기 (서식·요약 수식·다른 시트 그대로) */
+  async function exportOriginal() {
+    const web = data.tx.filter((t) => t.src === 'web');
+    const r = await fetch('/api/data?original=1', { cache: 'no-store' }).catch(() => null);
+    if (!r || r.status === 404) { toast('보관된 원본 엑셀이 없어요. 엑셀을 한 번 다시 올려 주세요'); return; }
+    if (!r.ok) throw new Error('원본을 받지 못했어요 (HTTP ' + r.status + ')');
+    const buf = await r.arrayBuffer();
+    const { blob, sheets } = web.length ? await OriginalExport.build(buf, web) : { blob: new Blob([buf], { type: MiniXlsx.MIME }), sheets: [] };
+    const base = String((data.meta.original && data.meta.original.name) || '가계부.xlsx').replace(/\.xlsx$/i, '');
+    download(blob, `${base}_${isoToday().replace(/-/g, '')}.xlsx`);
+    toast(web.length ? `웹 입력 ${web.length}건을 ${sheets.map((s) => s.name + (s.created ? '(새 시트)' : '')).join(', ')} 시트 끝에 넣었어요` : '웹 입력분이 없어 원본 그대로 받았어요');
+  }
+  function download(blob, name) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `가계부_${onlyWeb ? '웹입력분' : '전체'}_${isoToday().replace(/-/g, '')}.xlsx`;
+    a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  /* ---------- 캡처로 추가 ---------- */
+  // 사진을 줄여(가로 1000px 이하, 아주 긴 캡처는 나눠서) 서버로 보내면 Claude 가 가계부 형식으로 정리해 줍니다.
+  async function loadBitmap(file) {
+    if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* 아래 방법으로 */ } }
+    const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(file); });
+    const img = new Image();
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('사진을 열 수 없어요')); img.src = url; });
+    return img;
+  }
+  async function prepareImages(files) {
+    const out = [];
+    for (const f of files) {
+      const bmp = await loadBitmap(f);
+      const w0 = bmp.width, h0 = bmp.height;
+      const sc = Math.min(1, 1000 / w0);
+      const w = Math.round(w0 * sc), h = Math.round(h0 * sc);
+      const cuts = h <= 2200 ? [[0, h]] : [];
+      for (let y = 0; h > 2200 && y < h; y += 1500) cuts.push([y, Math.min(h, y + 1600)]);
+      for (const [y0, y1] of cuts) {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = y1 - y0;
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(bmp, 0, y0 / sc, w0, (y1 - y0) / sc, 0, 0, w, y1 - y0);
+        out.push({ type: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] });
+        if (out.length >= 10) return out;
+      }
+    }
+    return out;
+  }
+  let scanItems = [];
+  async function startScan(files) {
+    files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/i.test(f.name));
+    if (!files.length) return;
+    const dlg = $('#scan');
+    fillDescList();
+    if (!dlg.open) dlg.showModal();
+    $('#scan-list').innerHTML = '';
+    $('#scan-note').textContent = '';
+    $('#scan-save').disabled = true;
+    const st = $('#scan-status');
+    st.className = 'status info';
+    st.innerHTML = `<span class="spinner"></span>캡처 ${files.length}장 읽는 중… 보통 10~40초 걸려요`;
+    try {
+      const images = await prepareImages(files);
+      const r = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }) })
+        .catch(() => { throw new Error('서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.'); });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (res.error === 'no-key' || res.error === 'bad-key') throw new Error('캡처 읽기를 쓰려면 Vercel 프로젝트 설정 → Environment Variables 에 ANTHROPIC_API_KEY 를 넣어야 해요.');
+        throw new Error(res.message || '읽기 실패 (HTTP ' + r.status + ')');
+      }
+      scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
+      scanItems.forEach((t) => { if (t.dup) t.on = false; });
+      st.className = 'status info';
+      st.textContent = scanItems.length ? `${scanItems.length}건을 찾았어요. 확인하고 고칠 곳을 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
+      $('#scan-note').textContent = res.note || '';
+      renderScan();
+    } catch (e) {
+      console.error(e);
+      st.className = 'status';
+      st.textContent = e.message;
+    }
+  }
+  /** 이미 있는 내역(같은 금액, 날짜 ±1일)인지 */
+  function findDup(t) {
+    const day = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
+    const d0 = day(t.date);
+    return data.tx.find((x) => x.amt === t.amount && Math.abs(day(x.date) - d0) <= 1) || null;
+  }
+  function renderScan() {
+    const opt = (v) => TAGS.map((t) => `<option value="${t}"${t === v ? ' selected' : ''}>${t || '참고 없음'}</option>`).join('');
+    $('#scan-list').innerHTML = scanItems.map((t, i) => `
+      <div class="scan-row${t.on ? '' : ' off'}" data-i="${i}">
+        <input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="저장할 내역">
+        <div class="scan-fields">
+          <input type="date" data-k="date" value="${esc(t.date)}" aria-label="날짜">
+          <input class="amt" data-k="amount" inputmode="text" value="${t.amount}" aria-label="금액">
+          <input data-k="desc" list="desc-list" value="${esc(t.desc)}" placeholder="사유" aria-label="사유">
+          <select data-k="tag" aria-label="참고">${opt(t.tag)}</select>
+          <input class="memo" data-k="memo" value="${esc(t.memo)}" placeholder="메모" aria-label="메모">
+          ${t.raw ? `<small>원문: ${esc(t.raw)}</small>` : ''}
+          ${t.dup ? `<small class="dup">이미 있는 내역 같아요: ${esc(t.dup.date.slice(5).replace('-', '/'))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)}</small>` : ''}
+        </div>
+      </div>`).join('');
+    updateScanSave();
+  }
+  function updateScanSave() {
+    const n = scanItems.filter((t) => t.on).length;
+    const b = $('#scan-save');
+    b.disabled = !n;
+    b.textContent = n ? `${n}건 저장` : '저장';
+  }
+  async function saveScan() {
+    const txs = [];
+    for (const t of scanItems.filter((x) => x.on)) {
+      const a = parseAmount(t.amount);
+      if (a.error) { $('#scan-status').className = 'status'; $('#scan-status').textContent = `${t.desc || '내역'}: ${a.error}`; return; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date)) { $('#scan-status').textContent = '날짜를 확인해 주세요'; return; }
+      txs.push({ date: t.date, amt: a.amount, desc: String(t.desc || '').trim(), tag: t.tag, cat: t.tag || '일반', memo: String(t.memo || '').trim() });
+    }
+    $('#scan-save').disabled = true;
+    $('#scan-status').className = 'status info';
+    $('#scan-status').textContent = '저장 중…';
+    try {
+      const saved = await txOp('addMany', { txs });
+      $('#scan').close();
+      toast(`캡처에서 ${saved.length}건 저장했어요`);
+    } catch (e) { $('#scan-status').className = 'status'; $('#scan-status').textContent = e.message; updateScanSave(); }
   }
 
   /* ---------- 공통 렌더 ---------- */
@@ -757,6 +897,11 @@
       <p><b>제외한 시트 (${meta.skipped.length})</b> — 월 이름이 아닌 시트는 참고하지 않습니다<br><span class="sheet-list muted">${meta.skipped.map(esc).join(', ') || '없음'}</span></p>
       ${meta.warnings.length ? `<p><b>자동 보정 ${meta.warnings.length}건</b></p><ul class="warn-list">${meta.warnings.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
     $('#target-input').value = pref.target;
+    const o = meta.original;
+    $('#export-orig').disabled = !o;
+    $('#export-hint').innerHTML = o
+      ? `<b>원본 엑셀 + 웹 입력분</b>: 마지막으로 올린 <b>${esc(o.name)}</b>를 그대로 두고, 웹에서 입력한 내역을 해당 월 시트 마지막 줄 아래에 이어 적습니다(서식·요약 수식·다른 시트 그대로, 없는 달은 시트를 새로 만듦). 받은 파일을 폴라리스에서 이어 쓰면 됩니다.`
+      : '원본 엑셀 모양 그대로 받으려면 엑셀을 한 번 다시 올려 주세요(그때부터 원본을 보관합니다). 그 전에는 아래 두 방법으로 받을 수 있어요.';
   }
 
   /* ---------- 전체 ---------- */
@@ -775,6 +920,7 @@
     const has = data && data.tx && data.tx.length;
     $('#empty').hidden = !!has;
     $('#fab').hidden = !has;
+    $('#fab-scan').hidden = !has;
     $('#app').hidden = !has;
     if (!has) return;
     compute();
@@ -790,7 +936,7 @@
   /* ---------- 이벤트 ---------- */
   function wire() {
     const onFile = (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
-    $$('input[type=file]').forEach((i) => i.addEventListener('change', onFile));
+    $$('input[type=file][accept=".xlsx"]').forEach((i) => i.addEventListener('change', onFile));
     const drop = document.body;
     drop.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
     drop.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
@@ -813,6 +959,28 @@
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
     $('#fab').addEventListener('click', () => openEntry(null));
+    $('#fab-scan').addEventListener('click', () => $('#scan-file').click());
+    $('#scan-more').addEventListener('click', () => $('#scan-file').click());
+    $('#scan-file').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; startScan(fs); });
+    $('#scan-cancel').addEventListener('click', () => $('#scan').close());
+    $('#scan-form').addEventListener('submit', (e) => { e.preventDefault(); saveScan(); });
+    $('#scan-list').addEventListener('input', (e) => {
+      const row = e.target.closest('[data-i]'); const k = e.target.dataset.k;
+      if (!row || !k) return;
+      const t = scanItems[+row.dataset.i];
+      t[k] = k === 'on' ? e.target.checked : e.target.value;
+      if (k === 'on') { row.classList.toggle('off', !t.on); updateScanSave(); }
+    });
+    $('#scan-list').addEventListener('change', (e) => { // 사유를 고르면 그 사유의 참고를 따라감
+      const row = e.target.closest('[data-i]');
+      if (!row || e.target.dataset.k !== 'desc') return;
+      const d = e.target.value.trim();
+      for (let i = data.tx.length - 1; i >= 0; i--) if (data.tx[i].desc === d) {
+        const tag = data.tx[i].cat === '일반' ? '' : data.tx[i].cat;
+        scanItems[+row.dataset.i].tag = tag; row.querySelector('[data-k="tag"]').value = tag; break;
+      }
+    });
+    $('#export-orig').addEventListener('click', () => exportOriginal().catch((e) => alert('내보내기 실패: ' + e.message)));
     $('#entry-tags').addEventListener('click', (e) => { const b = e.target.closest('[data-tag]'); if (b) setTag(b.dataset.tag); });
     $('#entry-form').amount.addEventListener('input', (e) => {
       const r = parseAmount(e.target.value);

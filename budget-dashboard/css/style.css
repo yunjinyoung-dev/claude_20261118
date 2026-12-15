@@ -306,3 +306,19 @@ body.dragging .drag-overlay { display: grid; }
 .table.tx tr[data-id] { cursor: pointer; }
 .web-badge { font-size: 10px; padding: 0 5px; border-radius: 4px; background: var(--primary); color: var(--primary-ink); vertical-align: 1px; }
 .view { padding-bottom: 96px; }
+.fab.small { width: 46px; height: 46px; right: calc(max(18px, env(safe-area-inset-right)) + 5px); bottom: calc(88px + env(safe-area-inset-bottom)); background: var(--surface); color: var(--text); border: 1px solid var(--border); display: grid; place-items: center; }
+.fab[hidden] { display: none; }
+.scan-list { display: grid; gap: 10px; max-height: calc(92vh - 300px); max-height: calc(92dvh - 300px); overflow: auto; overscroll-behavior: contain; }
+.scan-list:empty { display: none; }
+.scan-row { display: grid; grid-template-columns: 28px 1fr; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.scan-row.off { opacity: .55; }
+.scan-row input[type=checkbox] { width: 20px; height: 20px; margin: 10px 0 0; }
+.scan-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; }
+.scan-fields input, .scan-fields select { height: 38px; width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 15px; }
+.scan-fields .amt { text-align: right; }
+.scan-fields .memo { grid-column: 1 / -1; }
+.scan-fields small { grid-column: 1 / -1; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.scan-fields small.dup { color: var(--neg); }
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.status.info { color: var(--muted); }
