@@ -14,6 +14,7 @@
     우주: '아이(분유·기저귀·문센 등)',
     특수: '경조사·명절·큰 구매 등 일회성',
     여행: '여행 경비',
+    미분류: '캡처에서 분류가 애매했던 것 — 확인 후 바꿔 주세요',
   };
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -201,7 +202,7 @@
 
   /* ---------- 웹에서 내역 입력 ---------- */
   // 웹 입력분은 src:'web' 으로 표시되고, 엑셀을 올릴 때 엑셀에 없는 것만 남깁니다.
-  const TAGS = ['', '고정', '특수', '외식배달', '우주', '여행', '입금']; // '' = 참고 없음(일반)
+  const TAGS = ['', '고정', '특수', '외식배달', '우주', '여행', '미분류', '입금']; // '' = 참고 없음(일반)
   const pad2 = (n) => String(n).padStart(2, '0');
   const isoToday = () => `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
 
@@ -441,7 +442,8 @@
       scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
       scanItems.forEach((t) => { if (t.dup) t.on = false; });
       st.className = 'status info';
-      st.textContent = scanItems.length ? `${scanItems.length}건을 찾았어요. 확인하고 고칠 곳을 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
+      const un = scanItems.filter((t) => t.tag === '미분류').length;
+      st.textContent = scanItems.length ? `${scanItems.length}건을 가계부 모양으로 정리했어요${un ? ` (미분류 ${un}건)` : ''}. 칸을 눌러 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
       $('#scan-note').textContent = res.note || '';
       renderScan();
     } catch (e) {
@@ -456,21 +458,45 @@
     const d0 = day(t.date);
     return data.tx.find((x) => x.amt === t.amount && Math.abs(day(x.date) - d0) <= 1) || null;
   }
+  /** 캡처 결과를 가계부 월 시트 모양(B 기준일자 · C 금액 · D 사유 · E 참고 · F 메모)으로 보여 줌 */
   function renderScan() {
-    const opt = (v) => TAGS.map((t) => `<option value="${t}"${t === v ? ' selected' : ''}>${t || '참고 없음'}</option>`).join('');
-    $('#scan-list').innerHTML = scanItems.map((t, i) => `
-      <div class="scan-row${t.on ? '' : ' off'}" data-i="${i}">
-        <input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="저장할 내역">
-        <div class="scan-fields">
-          <input type="date" data-k="date" value="${esc(t.date)}" aria-label="날짜">
-          <input class="amt" data-k="amount" inputmode="text" value="${t.amount}" aria-label="금액">
-          <input data-k="desc" list="desc-list" value="${esc(t.desc)}" placeholder="사유" aria-label="사유">
-          <select data-k="tag" aria-label="참고">${opt(t.tag)}</select>
-          <input class="memo" data-k="memo" value="${esc(t.memo)}" placeholder="메모" aria-label="메모">
-          ${t.raw ? `<small>원문: ${esc(t.raw)}</small>` : ''}
-          ${t.dup ? `<small class="dup">이미 있는 내역 같아요: ${esc(t.dup.date.slice(5).replace('-', '/'))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)}</small>` : ''}
-        </div>
-      </div>`).join('');
+    const opt = (v) => TAGS.map((t) => `<option value="${t}"${t === v ? ' selected' : ''}>${t || '(없음)'}</option>`).join('');
+    const ymd = (d) => String(d || '').replace(/-/g, '');
+    const groups = new Map(); // 월 시트별
+    scanItems.forEach((t, i) => { const k = ymd(t.date).slice(0, 6) || '날짜?'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
+    let html = '';
+    for (const [sheet, idx] of [...groups.entries()].sort()) {
+      idx.sort((x, y) => (scanItems[x].date < scanItems[y].date ? -1 : scanItems[x].date > scanItems[y].date ? 1 : x - y));
+      const on = idx.map((i) => scanItems[i]).filter((t) => t.on);
+      const num = (t) => parseAmount(t.amount).amount || 0;
+      const spend = on.filter((t) => t.tag !== '입금').reduce((x, t) => x + num(t), 0);
+      const inc = on.filter((t) => t.tag === '입금').reduce((x, t) => x + num(t), 0);
+      const un = on.filter((t) => t.tag === '미분류').length;
+      const exists = S.byMonth.has(sheet.slice(0, 4) + '-' + sheet.slice(4));
+      let prev = '';
+      html += `<div class="xl">
+        <div class="xl-tab"><b>${esc(sheet)}</b><span>${exists ? '시트 끝에 추가' : '새 시트'}</span></div>
+        <div class="xl-scroll"><table class="xl-grid">
+          <thead><tr><th class="rn"></th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th></tr></thead>
+          <tbody><tr class="xl-head"><td class="rn">1</td><td>기준일자</td><td>금액</td><td>사유</td><td>참고</td><td>메모</td></tr>
+          ${idx.map((i, n) => {
+            const t = scanItems[i];
+            const d = ymd(t.date);
+            const same = d === prev; prev = d;
+            return `<tr class="${t.on ? '' : 'off'}${t.tag === '미분류' ? ' un' : ''}" data-i="${i}">
+              <td class="rn"><label><input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="${n + 2}행 저장"><span>${n + 2}</span></label></td>
+              <td><input class="${same ? 'same' : ''}" data-k="date" inputmode="numeric" value="${esc(d)}" aria-label="기준일자"></td>
+              <td><input class="num" data-k="amount" inputmode="text" value="${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}" aria-label="금액"></td>
+              <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}</td>
+              <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag)}</select></td>
+              <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
+            </tr>${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="5">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td></tr>` : ''}`;
+          }).join('')}</tbody>
+        </table></div>
+        <div class="xl-sum">선택 ${on.length}건 · 소비 ${won(spend)}${inc ? ` · 입금 ${won(inc)}` : ''}${un ? ` · <b class="un-badge">미분류 ${un}건</b>` : ''}</div>
+      </div>`;
+    }
+    $('#scan-list').innerHTML = html;
     updateScanSave();
   }
   function updateScanSave() {
@@ -484,8 +510,8 @@
     for (const t of scanItems.filter((x) => x.on)) {
       const a = parseAmount(t.amount);
       if (a.error) { $('#scan-status').className = 'status'; $('#scan-status').textContent = `${t.desc || '내역'}: ${a.error}`; return; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date)) { $('#scan-status').textContent = '날짜를 확인해 주세요'; return; }
-      txs.push({ date: t.date, amt: a.amount, desc: String(t.desc || '').trim(), tag: t.tag, cat: t.tag || '일반', memo: String(t.memo || '').trim() });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date) || isNaN(Date.parse(t.date))) { $('#scan-status').className = 'status'; $('#scan-status').textContent = `${t.desc || '내역'}: 기준일자를 20261214 처럼 적어 주세요`; return; }
+      txs.push({ date: t.date, amt: a.amount, desc: String(t.desc || '').trim(), tag: t.tag, cat: t.tag || '일반', memo: String(t.memo || '').trim(), raw: t.raw || '' });
     }
     $('#scan-save').disabled = true;
     $('#scan-status').className = 'status info';
@@ -968,16 +994,20 @@
       const row = e.target.closest('[data-i]'); const k = e.target.dataset.k;
       if (!row || !k) return;
       const t = scanItems[+row.dataset.i];
-      t[k] = k === 'on' ? e.target.checked : e.target.value;
-      if (k === 'on') { row.classList.toggle('off', !t.on); updateScanSave(); }
+      const v = e.target.value.trim();
+      if (k === 'on') t.on = e.target.checked;
+      else if (k === 'date') t.date = /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : v;
+      else t[k] = e.target.value;
+      if (k === 'on' || k === 'tag') { const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; }
     });
     $('#scan-list').addEventListener('change', (e) => { // 사유를 고르면 그 사유의 참고를 따라감
       const row = e.target.closest('[data-i]');
+      if (row && e.target.dataset.k === 'date') { renderScan(); return; }
       if (!row || e.target.dataset.k !== 'desc') return;
       const d = e.target.value.trim();
       for (let i = data.tx.length - 1; i >= 0; i--) if (data.tx[i].desc === d) {
         const tag = data.tx[i].cat === '일반' ? '' : data.tx[i].cat;
-        scanItems[+row.dataset.i].tag = tag; row.querySelector('[data-k="tag"]').value = tag; break;
+        scanItems[+row.dataset.i].tag = tag; const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; break;
       }
     });
     $('#export-orig').addEventListener('click', () => exportOriginal().catch((e) => alert('내보내기 실패: ' + e.message)));

@@ -17,7 +17,7 @@ function passOk(req) {
   return !need || req.headers['x-passcode'] === need;
 }
 
-const CATS = ['고정', '일반', '외식배달', '우주', '특수', '여행', '입금'];
+const CATS = ['고정', '일반', '외식배달', '우주', '특수', '여행', '미분류', '입금'];
 function cleanTx(t) {
   if (!t || typeof t !== 'object') return null;
   const date = String(t.date || '');
@@ -34,6 +34,7 @@ function cleanTx(t) {
     tag: str(t.tag, 30),
     cat: t.cat,
     memo: str(t.memo, 300),
+    ...(t.raw ? { raw: str(t.raw, 200) } : {}), // 캡처 원문(다음 캡처 때 표기 학습에 씀)
     order: Number(t.order) || Date.now(),
     src: 'web',
     createdAt: str(t.createdAt, 40) || new Date().toISOString(),
