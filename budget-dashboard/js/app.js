@@ -423,6 +423,7 @@
   function openPaste() {
     fillDescList();
     $('#paste-box').hidden = false;
+    if (!$('#paste-date').value) $('#paste-date').value = isoToday();
     $('#scan-list').innerHTML = '';
     $('#scan-note').textContent = '';
     $('#scan-status').textContent = '';
@@ -435,7 +436,8 @@
     const text = $('#paste-text').value;
     const st = $('#scan-status');
     if (!text.trim()) { st.className = 'status'; st.textContent = '붙여 넣은 글자가 없어요'; return; }
-    const res = PasteParse.parseText(text, data.tx, today);
+    const fd = $('#paste-date').value;
+    const res = PasteParse.parseText(text, data.tx, today, fd ? new Date(+fd.slice(0, 4), +fd.slice(5, 7) - 1, +fd.slice(8, 10)) : null);
     showScanResult(res);
     if (scanItems.length) { $('#paste-box').hidden = true; $('#scan-more').hidden = false; }
   }

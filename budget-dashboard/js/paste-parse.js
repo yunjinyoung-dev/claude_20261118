@@ -9,11 +9,23 @@
   'use strict';
 
   const AMT = /([+\-−–]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/; // 금액 (부호 포함)
+  // '끌레 5900', '마트 3,980' 처럼 이름 뒤에 숫자만 있는 줄 (원 없이)
+  const NAME_NUM = /([+\-−–]?)(\d{1,3}(?:,\d{3})+|\d{2,})\s*$/;
+  /** 줄에서 금액 찾기: '13,500원' 또는 이름 뒤 숫자 */
+  function amountIn(line) {
+    const m = AMT.exec(line);
+    if (m) return m;
+    const n = NAME_NUM.exec(line);
+    if (!n) return null;
+    const before = line.slice(0, n.index);
+    if (!/[가-힣A-Za-z]/.test(before) || /\d\s*[월일시분]\s*$|:\s*$/.test(before)) return null; // 날짜·시각 숫자는 제외
+    return n;
+  }
   const AMT_LINE = /^([+\-−–]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원?$/;
   const TIME = /\b\d{1,2}:\d{2}\b/;
   const NOT_TX = /잔액|누적|한도|포인트|적립|결제\s*예정|청구\s*예정|이용\s*가능|합계|총\s*(?:지출|수입)|이번\s*달|지난\s*달/;
   const STOP = /^(?:체크카드|신용카드|카드|이체|입금|출금|결제|송금|자동이체|전체|내역|검색|필터|최신순|과거순|월별|입출금|\d+건|[|·•\-—]+|일시불|할부|승인|취소|\[?web발신\]?)$/i;
-  const EAT = /카페|커피|스타벅스|투썸|이디야|메가.?커피|빽다방|컴포즈|배달의민족|배민|요기요|쿠팡이츠|편의점|GS25|지에스25|CU|씨유|세븐일레븐|이마트24|식당|치킨|피자|버거|맥도날드|롯데리아|버거킹|베이커리|파리바게|뚜레쥬르|떡볶이|분식|국밥|김밥|초밥|스시|고기|갈비|족발|보쌈|반점|짜장|마라|쌀국수|레스토랑|주점|포차|호프|베이글|도넛|던킨|배스킨|설빙/i;
+  const EAT = /카페|커피|순대|한우|곱창|곱돌|식사|밥집|아이스|빙수|떡|설기|빵|베이커리|스타벅스|투썸|이디야|메가.?커피|빽다방|컴포즈|배달의민족|배민|요기요|쿠팡이츠|편의점|GS25|지에스25|CU|씨유|세븐일레븐|이마트24|식당|치킨|피자|버거|맥도날드|롯데리아|버거킹|베이커리|파리바게|뚜레쥬르|떡볶이|분식|국밥|김밥|초밥|스시|고기|갈비|족발|보쌈|반점|짜장|마라|쌀국수|레스토랑|주점|포차|호프|베이글|도넛|던킨|배스킨|설빙/i;
   const SELF = /^내\s|적금|저축|예금|파킹|모으기|토스뱅크\s*통장|비상금|청약/;
 
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -48,29 +60,39 @@
     return { by, learned, keys };
   }
 
-  /** 원문 이름 → {desc, tag, why} */
-  function classify(raw, sign, dict) {
+  /** 원문 이름 → {desc, tag, memo}
+   *  ① 예전에 확정한 원문 → 그 사유·참고
+   *  ② 같은 사유가 가계부에 있으면 그 사유 (참고는 60% 이상 같은 것만)
+   *  ③ 사유 일부가 원문에 들어 있으면(쿠팡식재료 ⊃ 쿠팡) 이름은 그대로 두고 참고만 따옴
+   *  ④ 업종 낱말(카페·식당·편의점…) → 외식배달,  ⑤ 그래도 모르면 미분류 */
+  function classify(raw, sign, dict, transfers) {
     const k = norm(raw);
-    const memo = [];
     const l = dict.learned.get(k);
     if (l) return { desc: l.desc, tag: l.tag, memo: '' };
-    let e = dict.by.get(k);
-    if (!e && k.length >= 2) {
-      const hit = dict.keys.find((key) => k.includes(key) && dict.by.get(key).n >= 2) || dict.keys.find((key) => key.length >= 3 && key.includes(k) && dict.by.get(key).n >= 2);
-      if (hit) e = dict.by.get(hit);
-    }
     const clean = String(raw).replace(/\(주\)|㈜|주식회사/g, '').replace(/^(?:토스페이|네이버페이|카카오페이|페이코)\s*/, '')
       .replace(/\s+\S+점$/, '').replace(/\(\s*\)/g, '').trim() || raw; // 지점명 떼기
-    if (e) {
-      // 대부분(70% 이상) 같은 참고면 그대로, 갈리면 미분류
-      if (sign === '+' && e.tag !== '입금') return { desc: e.desc, tag: '입금', memo: '' };
-      return e.share >= 0.7 ? { desc: e.desc, tag: e.tag, memo: '' } : { desc: e.desc, tag: '미분류', memo: '참고가 여러 가지로 갈리는 사유' };
+    // 많이 쓴 사유는 60% 이상, 한두 번 쓴 사유는 업종 낱말과 어긋나지 않을 때만
+    const sure = (e) => e && e.share >= 0.6 && (e.n >= 3 || (e.share === 1 && !EAT.test(raw)));
+    let e = dict.by.get(k) || dict.by.get(norm(clean));
+    let desc = e ? e.desc : clean;
+    if (!e && k.length >= 2) {
+      // 한국어 합성어는 뒤쪽이 중심말(김포편의점→편의점, 엄마택시→택시): 끝 → 앞 → 가운데(3자 이상) 순
+      // 고정·입금·특수는 '엄마'(용돈)처럼 특정 지출 이름이라 부분 일치에 쓰지 않음 (엄마택시 ≠ 엄마)
+      const ok = (key) => { const x = dict.by.get(key); return x.n >= 2 && key !== k && !['고정', '입금', '특수'].includes(x.tag); };
+      const hit = dict.keys.find((key) => ok(key) && k.endsWith(key)) || dict.keys.find((key) => ok(key) && k.startsWith(key))
+        || dict.keys.find((key) => ok(key) && key.length >= 3 && k.includes(key));
+      if (hit) {
+        e = dict.by.get(hit);
+        // 회사·지점 꼬리만 붙은 이름(스타벅스코리아, GS25강남점)은 가계부 표기로
+        if (k.startsWith(hit) && /^(?:코리아|korea|[가-힣a-z0-9]{0,6}점|몰|스토어|공식몰)$/.test(k.slice(hit.length))) desc = e.desc;
+      }
     }
-    if (sign === '+') return { desc: clean, tag: '입금', memo: '' };
-    if (SELF.test(raw)) { memo.push('본인 계좌 이체?'); return { desc: clean, tag: '미분류', memo: memo.join(' ') }; }
-    if (EAT.test(raw)) return { desc: clean, tag: '외식배달', memo: '' };
-    if (/^[가-힣]{2,3}$/.test(clean) && !/마트|약국|병원|의원|주유|택시|버스|지하철|문구|서점|다이소|올리브영/.test(clean)) return { desc: clean, tag: '미분류', memo: '사람 이름 이체?' };
-    return { desc: clean, tag: '미분류', memo: '' };
+    if (sign === '+') return { desc, tag: '입금', memo: '' };
+    if (sure(e)) return { desc, tag: e.tag, memo: '' };
+    if (EAT.test(raw)) return { desc, tag: '외식배달', memo: '' };
+    if (SELF.test(raw)) return { desc, tag: '미분류', memo: '본인 계좌 이체?' };
+    if (transfers && /^[가-힣]{2,3}$/.test(clean) && !e) return { desc, tag: '미분류', memo: '사람 이름 이체?' };
+    return { desc, tag: '미분류', memo: e ? `예전 참고가 갈림(${Object.entries(e.tags).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t, n]) => `${t || '없음'} ${n}`).join(', ')})` : '' };
   }
 
   /** 줄에서 날짜 찾기 → Date | null */
@@ -97,7 +119,7 @@
    * text: 붙여넣은 글자, tx: 지금 가계부 내역(패턴용), today: Date
    * 반환: { transactions: [{date, amount, desc, tag, memo, raw}], note }
    */
-  function parseText(text, tx, today = new Date()) {
+  function parseText(text, tx, today = new Date(), fallbackDate = null) {
     const dict = buildDict(tx || []);
     const lines = String(text || '').replace(/\r/g, '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const signed = lines.some((l) => /(^|\s)[+\-−–]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/.test(l));
@@ -108,7 +130,7 @@
     for (let li = 0; li < lines.length; li++) {
       const line = lines[li];
       const d = dateOf(line, today);
-      const am = AMT.exec(line);
+      const am = amountIn(line);
       if (d && !am) { cur = d; name = ''; lastWasTx = false; continue; } // 날짜 머리글
       if (NOT_TX.test(line) && !(am && am[1])) { lastWasTx = false; continue; } // 잔액·누적 등
       if (am) {
@@ -135,9 +157,9 @@
           }
         }
         if (!raw && name && !/\*/.test(name)) raw = name;
-        dd = dd || today;
+        dd = dd || fallbackDate || today;
         const cancel = /취소/.test(line);
-        const c = classify(raw || '(이름 없음)', sign, dict);
+        const c = classify(raw || '(이름 없음)', sign, dict, signed);
         out.push({ date: iso(dd), amount: cancel ? -amount : amount, desc: c.desc, tag: raw ? c.tag : '미분류', memo: [c.memo, cancel ? '승인 취소' : ''].filter(Boolean).join(' · '), raw: raw || '' });
         name = ''; lastWasTx = true;
         continue;
@@ -149,8 +171,8 @@
       lastWasTx = false;
     }
     // 같은 날·같은 금액·같은 이름 중복(겹쳐 찍은 캡처) 제거
-    const seen = new Set();
-    const transactions = out.filter((t) => { const k = `${t.date}|${t.amount}|${t.raw}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    const seen = new Set(); // (토스처럼 날짜·부호가 있는 화면에서만 — 단순 목록은 같은 줄도 따로 씀)
+    const transactions = !signed ? out : out.filter((t) => { const k = `${t.date}|${t.amount}|${t.raw}`; if (seen.has(k)) return false; seen.add(k); return true; });
     const un = transactions.filter((t) => t.tag === '미분류').length;
     const note = transactions.length
       ? (un ? `지난 가계부에서 찾지 못했거나 분류가 갈리는 ${un}건은 미분류로 두었어요.` : '')
