@@ -417,7 +417,39 @@
     }
     return out;
   }
+  const AI_SCAN = false; // Claude 로 캡처 읽기(유료, ANTHROPIC_API_KEY 필요) — 지금은 숨김
   let scanItems = [];
+  /** 붙여넣기로 추가: 아이폰에서 복사한 거래내역 글자를 폰 안에서 정리(무료) */
+  function openPaste() {
+    fillDescList();
+    $('#paste-box').hidden = false;
+    $('#scan-list').innerHTML = '';
+    $('#scan-note').textContent = '';
+    $('#scan-status').textContent = '';
+    $('#scan-save').disabled = true;
+    $('#scan-save').hidden = true; // 정리한 결과가 생기면 보임
+    $('#scan-more').hidden = true;
+    if (!$('#scan').open) $('#scan').showModal();
+  }
+  function runPaste() {
+    const text = $('#paste-text').value;
+    const st = $('#scan-status');
+    if (!text.trim()) { st.className = 'status'; st.textContent = '붙여 넣은 글자가 없어요'; return; }
+    const res = PasteParse.parseText(text, data.tx, today);
+    showScanResult(res);
+    if (scanItems.length) { $('#paste-box').hidden = true; $('#scan-more').hidden = false; }
+  }
+  function showScanResult(res) {
+    scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
+    scanItems.forEach((t) => { if (t.dup) t.on = false; });
+    const st = $('#scan-status');
+    const un = scanItems.filter((t) => t.tag === '미분류').length;
+    st.className = scanItems.length ? 'status info' : 'status';
+    st.textContent = scanItems.length ? `${scanItems.length}건을 가계부 모양으로 정리했어요${un ? ` (미분류 ${un}건)` : ''}. 칸을 눌러 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
+    $('#scan-note').textContent = res.note || '';
+    $('#scan-save').hidden = !scanItems.length;
+    renderScan();
+  }
   async function startScan(files) {
     files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/i.test(f.name));
     if (!files.length) return;
@@ -439,13 +471,7 @@
         if (res.error === 'no-key' || res.error === 'bad-key') throw new Error('캡처 읽기를 쓰려면 Vercel 프로젝트 설정 → Environment Variables 에 ANTHROPIC_API_KEY 를 넣어야 해요.');
         throw new Error(res.message || '읽기 실패 (HTTP ' + r.status + ')');
       }
-      scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
-      scanItems.forEach((t) => { if (t.dup) t.on = false; });
-      st.className = 'status info';
-      const un = scanItems.filter((t) => t.tag === '미분류').length;
-      st.textContent = scanItems.length ? `${scanItems.length}건을 가계부 모양으로 정리했어요${un ? ` (미분류 ${un}건)` : ''}. 칸을 눌러 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
-      $('#scan-note').textContent = res.note || '';
-      renderScan();
+      showScanResult(res);
     } catch (e) {
       console.error(e);
       st.className = 'status';
@@ -519,7 +545,8 @@
     try {
       const saved = await txOp('addMany', { txs });
       $('#scan').close();
-      toast(`캡처에서 ${saved.length}건 저장했어요`);
+      toast(`${saved.length}건 저장했어요`);
+      $('#paste-text').value = '';
     } catch (e) { $('#scan-status').className = 'status'; $('#scan-status').textContent = e.message; updateScanSave(); }
   }
 
@@ -985,8 +1012,13 @@
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
     $('#fab').addEventListener('click', () => openEntry(null));
-    $('#fab-scan').addEventListener('click', () => $('#scan-file').click());
-    $('#scan-more').addEventListener('click', () => $('#scan-file').click());
+    $('#fab-scan').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
+    $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
+    $('#paste-go').addEventListener('click', runPaste);
+    $('#paste-clip').addEventListener('click', async () => {
+      try { $('#paste-text').value = await navigator.clipboard.readText(); runPaste(); }
+      catch (e) { $('#scan-status').className = 'status'; $('#scan-status').textContent = '클립보드를 읽지 못했어요. 칸을 길게 눌러 붙여넣기 해 주세요.'; }
+    });
     $('#scan-file').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; startScan(fs); });
     $('#scan-cancel').addEventListener('click', () => $('#scan').close());
     $('#scan-form').addEventListener('submit', (e) => { e.preventDefault(); saveScan(); });
