@@ -1,4 +1,5 @@
 import "server-only";
+import { pressFromUrl } from "./press";
 import { hashId, stripHtml } from "@/domain/news";
 import type { NewsArticle } from "@/domain/types";
 import { NewsApiError, type NewsProvider, type NewsQuery } from "./types";
@@ -33,10 +34,12 @@ export function parseGoogleNews(xml: string, keyword: string): NewsArticle[] {
   const out: NewsArticle[] = [];
   for (const m of xml.matchAll(/<item>[\s\S]*?<\/item>/g)) {
     const block = m[0];
-    const press = stripHtml(tag(block, "source")) || "구글 뉴스";
+    const rawPress = stripHtml(tag(block, "source")) || "구글 뉴스";
+    // 언론사 이름 대신 주소가 오는 경우(https://www.ppss.kr/) → 알려진 이름이나 도메인
+    const press = /^https?:\/\//i.test(rawPress) ? pressFromUrl(rawPress) : rawPress;
     // 제목 끝의 " - 언론사" 제거
     let title = stripHtml(tag(block, "title"));
-    if (title.endsWith(` - ${press}`)) title = title.slice(0, -(press.length + 3));
+    if (title.endsWith(` - ${rawPress}`)) title = title.slice(0, -(rawPress.length + 3));
     title = trimTitleTail(title);
     const link = stripHtml(tag(block, "link"));
     const date = new Date(stripHtml(tag(block, "pubDate")));

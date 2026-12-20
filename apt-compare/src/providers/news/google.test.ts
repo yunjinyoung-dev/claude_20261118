@@ -22,3 +22,12 @@ describe("trimTitleTail", () => {
     expect(trimTitleTail("[속보] | 금리 동결")).toBe("[속보] | 금리 동결");
   });
 });
+
+describe("parseGoogleNews 언론사 주소", () => {
+  it("source가 주소면 도메인으로 바꾼다", () => {
+    const xml = `<rss><channel><item><title>새해 대출 한도 - https://www.ppss.kr/</title><link>https://news.google.com/x</link><pubDate>Sun, 20 Dec 2026 01:00:00 GMT</pubDate><source url="https://www.ppss.kr">https://www.ppss.kr/</source></item></channel></rss>`;
+    const [a] = parseGoogleNews(xml, "대출");
+    expect(a.press).toBe("ppss.kr");
+    expect(a.title).toBe("새해 대출 한도");
+  });
+});
