@@ -430,10 +430,12 @@
     $('#scan-save').disabled = true;
     $('#scan-save').hidden = true; // 정리한 결과가 생기면 보임
     $('#scan-more').hidden = true;
+    $('#scan-verify').hidden = true;
+    $('#scan-vf').hidden = true; $('#scan-vf').innerHTML = '';
     if (!$('#scan').open) $('#scan').showModal();
   }
   /** 캡처 사진 → 폰 안에서 글자 읽기(무료) → 정리 */
-  let ocrBusy = false;
+  let ocrBusy = false, ocrText = null, scanFromImg = false;
   async function runOcr(files) {
     files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
     if (!files.length || ocrBusy) return;
@@ -448,6 +450,7 @@
         st.innerHTML = `<span class="spinner" aria-hidden="true"></span> ${esc(msg)}${r > 0 && r < 1 ? ` ${Math.round(r * 100)}%` : ''}`;
       });
       $('#paste-text').value = text;
+      ocrText = text;
       runPaste(true);
       if (!scanItems.length) {
         $('#paste-box').hidden = false;
@@ -465,19 +468,22 @@
     const st = $('#scan-status');
     if (!text.trim()) { st.className = 'status'; st.textContent = '붙여 넣은 글자가 없어요'; return; }
     const fd = $('#paste-date').value;
+    scanFromImg = ocrText !== null && text === ocrText && !!(window.FreeOcr && FreeOcr.last); // 사진에서 읽은 그대로일 때만 사진 대조 검증
     const res = PasteParse.parseText(text, data.tx, today, fd ? new Date(+fd.slice(0, 4), +fd.slice(5, 7) - 1, +fd.slice(8, 10)) : null);
     showScanResult(res);
     if (scanItems.length) { $('#paste-box').hidden = true; $('#scan-more').hidden = false; }
   }
   function showScanResult(res) {
     scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
-    scanItems.forEach((t) => { if (t.dup) t.on = false; });
+    scanItems.forEach((t) => { if (t.dup || t.voided) t.on = false; }); // 이미 있는 내역·토스에서 취소된 결제는 체크 해제
     const st = $('#scan-status');
     const un = scanItems.filter((t) => t.tag === '미분류').length;
     st.className = scanItems.length ? 'status info' : 'status';
     st.textContent = scanItems.length ? `${scanItems.length}건을 가계부 모양으로 정리했어요${un ? ` (미분류 ${un}건)` : ''}. 칸을 눌러 고친 뒤 저장하세요.` : '거래를 찾지 못했어요.';
     $('#scan-note').textContent = res.note || '';
     $('#scan-save').hidden = !scanItems.length;
+    $('#scan-verify').hidden = !scanItems.length;
+    $('#scan-vf').hidden = true; $('#scan-vf').innerHTML = '';
     renderScan();
   }
   async function startScan(files) {
@@ -539,14 +545,14 @@
             const t = scanItems[i];
             const d = ymd(t.date);
             const same = d === prev; prev = d;
-            return `<tr class="${t.on ? '' : 'off'}${t.tag === '미분류' ? ' un' : ''}" data-i="${i}">
+            return `<tr class="${t.on ? '' : 'off'}${t.tag === '미분류' ? ' un' : ''}${t.vf ? ' vf-' + t.vf.level : ''}" data-i="${i}">
               <td class="rn"><label><input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="${n + 2}행 저장"><span>${n + 2}</span></label></td>
               <td><input class="${same ? 'same' : ''}" data-k="date" inputmode="numeric" value="${esc(d)}" aria-label="기준일자"></td>
               <td><input class="num" data-k="amount" inputmode="text" value="${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}" aria-label="금액"></td>
               <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}</td>
               <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag)}</select></td>
               <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
-            </tr>${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="5">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td></tr>` : ''}`;
+            </tr>${t.vf ? vfRow(t, i) : ''}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td><td class="xl-f"></td></tr>` : ''}`;
           }).join('')}</tbody>
         </table></div>
         <div class="xl-sum">선택 ${on.length}건 · 소비 ${won(spend)}${inc ? ` · 입금 ${won(inc)}` : ''}${un ? ` · <b class="un-badge">미분류 ${un}건</b>` : ''}</div>
@@ -554,6 +560,107 @@
     }
     $('#scan-list').innerHTML = html;
     updateScanSave();
+  }
+  /* ---------- 검증 (채점표) ---------- */
+  const VF_ICON = { ok: '✓', warn: '!', bad: '✕' };
+  function vfRow(t, i) {
+    return `<tr class="xl-vf" data-i="${i}"><td class="rn vf-${t.vf.level}">${VF_ICON[t.vf.level]}</td><td colspan="4">
+      ${t.vf.img ? `<img class="vf-img" src="${t.vf.img}" alt="캡처의 이 줄">` : ''}
+      <div class="vf-chips">${t.vf.checks.map((c) => `<span class="vf-chip vf-${c.level}" title="${esc(c.msg)}">${VF_ICON[c.level]} ${esc(c.name)}${c.level !== 'ok' || c.show ? ` · ${esc(c.msg)}` : ''}</span>`).join('')}</div>
+    </td><td class="xl-f"></td></tr>`;
+  }
+  let verifying = false;
+  async function runVerify() {
+    if (verifying || !scanItems.length) return;
+    verifying = true;
+    const btn = $('#scan-verify'), out = $('#scan-vf');
+    btn.disabled = true;
+    out.hidden = false;
+    out.innerHTML = '<p class="status info"><span class="spinner" aria-hidden="true"></span> 검증 중… 금액을 다른 방식으로 한 번 더 읽고 있어요</p>';
+    try {
+      const L = scanFromImg ? FreeOcr.last : null;
+      const dict = PasteParse.buildDict(data.tx);
+      const norm = PasteParse.norm;
+      const lv = (ok, warn) => (ok ? 'ok' : warn ? 'warn' : 'bad');
+      let done = 0;
+      for (const t of scanItems) {
+        const checks = [];
+        const amt = +t.amount;
+        // ① 금액 이중 판독 (사진)
+        if (L && t.src && t.src.amt >= 0 && L.lines[t.src.amt]) {
+          const rr = await FreeOcr.rereadAmount(t.src.amt);
+          const agree = rr.filter((v) => v === amt).length;
+          const other = rr.find((v) => v != null && v !== amt);
+          if (other != null) checks.push({ name: '금액 재판독', level: 'bad', msg: `다시 읽으니 ${won(other)}` });
+          else if (agree) checks.push({ name: '금액 재판독', level: 'ok', msg: `${agree}번 다시 읽어도 ${won(amt)}` });
+          else checks.push({ name: '금액 재판독', level: 'warn', msg: '다시 읽지 못함 — 사진과 비교해 주세요' });
+        }
+        // ② 금액 형식
+        if (!Number.isFinite(amt) || amt <= 0) checks.push({ name: '금액 형식', level: 'bad', msg: '숫자가 아님' });
+        else if (t.chk) checks.push({ name: '금액 형식', level: 'bad', msg: '쉼표 자리가 이상해 추정한 값' });
+        else checks.push({ name: '금액 형식', level: 'ok', msg: '정상' });
+        // ③ 부호 (토스: 파란 글씨 = 들어온 돈)
+        const ln = L && t.src && L.lines[t.src.amt];
+        if (ln && ln.blue != null) {
+          const inc = t.tag === '입금';
+          checks.push(ln.blue === inc ? { name: '입금/지출', level: 'ok', msg: inc ? '파란 글씨 = 입금' : '검은 글씨 = 지출' }
+            : { name: '입금/지출', level: 'bad', msg: ln.blue ? '사진은 파란 글씨(입금)인데 지출로 됨' : '사진은 검은 글씨(지출)인데 입금으로 됨' });
+        }
+        // ④ 날짜
+        const dd = new Date(t.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date) || isNaN(dd)) checks.push({ name: '날짜', level: 'bad', msg: '날짜 형식 오류' });
+        else if (dd > today) checks.push({ name: '날짜', level: 'bad', msg: '미래 날짜' });
+        else if (t.guessed || /날짜 확인/.test(t.memo || '')) checks.push({ name: '날짜', level: 'warn', msg: '날짜 줄을 확실히 못 읽어 추정' });
+        else checks.push({ name: '날짜', level: 'ok', msg: '날짜 줄 확인' });
+        // ⑤ 이름
+        const nm = String(t.desc || '').trim();
+        const e = dict.by.get(norm(nm));
+        if (!nm || /[ㄱ-ㅣ]/.test(nm) || (nm.match(/[가-힣A-Za-z]/g) || []).length < 2) checks.push({ name: '이름', level: 'bad', msg: '글자가 깨졌거나 비어 있음' });
+        else if (e) checks.push({ name: '이름', level: 'ok', msg: `가계부에 ${e.n}번`, show: true });
+        else checks.push({ name: '이름', level: 'warn', msg: '처음 보는 이름 — 사진과 비교' });
+        // ⑥ 분류·중복·취소
+        if (t.tag === '미분류') checks.push({ name: '분류', level: 'warn', msg: '미분류' });
+        if (t.dup) checks.push({ name: '중복', level: 'warn', msg: '이미 있는 내역 같음' });
+        if (t.voided) checks.push({ name: '취소', level: 'warn', msg: '토스에서 취소된 결제 — 저장 안 함' });
+        let level = checks.some((c) => c.level === 'bad') ? 'bad' : checks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
+        if (t.voided && level === 'bad') level = 'warn'; // 취소된 결제는 저장하지 않으니 고칠 필요 없음
+        t.vf = { level, checks, img: L && t.src ? FreeOcr.thumb([t.src.amt, t.src.name].filter((x) => x >= 0)) : '' };
+        done++;
+        out.querySelector('p').innerHTML = `<span class="spinner" aria-hidden="true"></span> 검증 중… ${done}/${scanItems.length}`;
+      }
+      // 사진 단위 검사
+      const img = [];
+      if (L) {
+        for (const im of L.images) {
+          const px = im.w * im.h, bpp = im.bytes / px;
+          img.push({ name: `해상도 (${im.name})`, level: lv(im.w >= 1000, im.w >= 700), msg: `${im.w}×${im.h}${im.w < 1000 ? ' — 작으면 글자를 잘못 읽기 쉬워요' : ''}` });
+          if (/jpe?g/i.test(im.type) || /\.jpe?g$/i.test(im.name)) img.push({ name: '압축', level: bpp >= 0.25 ? 'ok' : 'warn', msg: bpp < 0.25 ? '많이 압축된 사진 — 원본 캡처(PNG)를 쓰면 더 정확' : '양호' });
+          if (im.dark) img.push({ name: '다크 모드', level: 'ok', msg: '자동으로 뒤집어 읽음', show: true });
+        }
+        // 놓친 금액 줄: '…원'이 보이는데 표에 없는 줄
+        const usedLi = new Set(scanItems.map((t) => t.src && t.src.amt));
+        const missed = L.lines.map((o, i) => ({ o, i })).filter(({ o, i }) => !usedLi.has(i) && /[+\-−]?\s*\d{1,3}(?:,\d{3})+\s*원/.test(o.t) && !/잔액|평소|합계/.test(o.t));
+        img.push({ name: '놓친 금액 줄', level: missed.length ? 'bad' : 'ok', msg: missed.length ? `${missed.length}줄 — 아래 그림 확인` : '없음', missed });
+        // 날짜 순서 (토스는 최근 날짜가 위)
+        const ds = scanItems.filter((t) => t.src).sort((a, b) => a.src.amt - b.src.amt).map((t) => t.date);
+        const desc = ds.every((d, i) => !i || d <= ds[i - 1]);
+        if (L.lines.some((o) => o.blue != null)) img.push({ name: '날짜 순서', level: desc ? 'ok' : 'warn', msg: desc ? '위에서 아래로 최근→과거' : '순서가 뒤섞임 — 날짜 확인' });
+      } else img.push({ name: '사진 대조', level: 'warn', msg: '붙여넣은 글자라 사진 대조 검사는 건너뜀' });
+      // 점수
+      const all = [...img, ...scanItems.flatMap((t) => t.vf.checks)];
+      const pts = all.reduce((a, c) => a + (c.level === 'ok' ? 1 : c.level === 'warn' ? 0.5 : 0), 0);
+      const score = Math.round((pts / all.length) * 100);
+      const bad = scanItems.filter((t) => t.vf.level === 'bad').length, warn = scanItems.filter((t) => t.vf.level === 'warn').length;
+      const grade = bad ? '확인 필요' : warn ? '대체로 정확' : '정확';
+      out.innerHTML = `<div class="vf-sum vf-${bad ? 'bad' : warn ? 'warn' : 'ok'}"><b>${score}점</b> · ${grade} — ✓ ${scanItems.length - bad - warn}건 · ! ${warn}건 · ✕ ${bad}건</div>
+        <table class="vf-table"><thead><tr><th>사진 검사</th><th>결과</th></tr></thead><tbody>
+        ${img.map((c) => `<tr><td>${esc(c.name)}</td><td class="vf-${c.level}">${VF_ICON[c.level]} ${esc(c.msg)}${c.missed && c.missed.length ? c.missed.map(({ i, o }) => `<div class="vf-miss"><img class="vf-img" src="${FreeOcr.thumb([i])}" alt="놓친 줄"><small>${esc(o.t)}</small></div>`).join('') : ''}</td></tr>`).join('')}
+        </tbody></table>
+        <p class="hint">줄마다 아래에 캡처의 그 부분과 채점 결과가 붙어요. ✕·! 줄은 사진과 비교해 고친 뒤 저장하세요. 채점: 금액 재판독(두 방식으로 다시 읽기) · 금액 형식 · 입금/지출(글자 색) · 날짜 · 이름(가계부 기록) · 분류 · 중복.</p>`;
+      renderScan();
+    } catch (e) {
+      out.innerHTML = `<p class="status">검증하지 못했어요: ${esc((e && e.message) || e)}</p>`;
+    } finally { verifying = false; btn.disabled = false; }
   }
   function updateScanSave() {
     const n = scanItems.filter((t) => t.on).length;
@@ -1046,6 +1153,7 @@
     $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
     $('#paste-go').addEventListener('click', () => runPaste());
     $('#ocr-pick').addEventListener('click', () => $('#ocr-file').click());
+    $('#scan-verify').addEventListener('click', () => runVerify());
     $('#paste-clear').addEventListener('click', () => {
       $('#paste-text').value = '';
       $('#scan-status').textContent = '';
@@ -1068,6 +1176,7 @@
       if (k === 'on') t.on = e.target.checked;
       else if (k === 'date') t.date = /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : v;
       else t[k] = e.target.value;
+      if (k !== 'on' && t.vf) { t.vf = null; row.classList.remove('vf-ok', 'vf-warn', 'vf-bad'); const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-vf')) nx.remove(); } // 고치면 그 줄 검증 결과는 지움
       if (k === 'on' || k === 'tag') { const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; }
     });
     $('#scan-list').addEventListener('change', (e) => { // 사유를 고르면 그 사유의 참고를 따라감
