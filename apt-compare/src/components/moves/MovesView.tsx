@@ -17,6 +17,7 @@ const PERIODS = [
   [30, "최근 30일"],
 ] as const;
 const PAGE = 30;
+const GU_PAGE = 20;
 const PY_ITEMS = [["", "전체"], ...PYEONG_RANGES.map((r) => [r.key, r.label] as const)] as const;
 const HH_ITEMS = [
   ["", "전체"],
@@ -93,14 +94,17 @@ export function MovesView() {
       .map((d) => ({ ...d, name: name(d.lawdCd) }))
       .sort((a, b) => (sort === "down" ? a.median! - b.median! : b.median! - a.median!));
   }, [data, moves, sort]);
-  const list: Move[] = useMemo(() => {
-    const ms = gu ? moves.filter((m) => m.lawdCd === gu) : moves;
-    return sort === "down" ? ms : [...ms].reverse();
-  }, [moves, gu, sort]);
+  const list: Move[] = useMemo(() => (sort === "down" ? moves : [...moves].reverse()), [moves, sort]);
+  const guList: Move[] = useMemo(() => (gu ? list.filter((m) => m.lawdCd === gu) : []), [list, gu]);
+  const [guShown, setGuShown] = useState(GU_PAGE);
+  // 구를 누르면 그 줄이 화면 위쪽에 오도록
+  useEffect(() => {
+    setGuShown(GU_PAGE);
+    if (gu) requestAnimationFrame(() => document.getElementById(`gu-${gu}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [gu]);
   const compared = data?.moves.length ?? 0;
   const filterText = [py && PYEONG_RANGES.find((r) => r.key === py)?.label, hh && `${hh.toLocaleString()}세대 이상`].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
-  const guName = gu ? data?.districts.find((d) => d.lawdCd === gu)?.name : null;
 
   return (
     <main className="space-y-5">
@@ -165,7 +169,7 @@ export function MovesView() {
                 {districts.map((d, i) => {
                   const active = gu === d.lawdCd;
                   return (
-                    <li key={d.lawdCd}>
+                    <li key={d.lawdCd} id={`gu-${d.lawdCd}`} className="scroll-mt-3">
                       <button
                         onClick={() => set({ gu: active ? null : d.lawdCd })}
                         aria-pressed={active}
@@ -185,7 +189,32 @@ export function MovesView() {
                         <span className="w-[5.75rem] shrink-0 text-right text-[11px] whitespace-nowrap text-slate-400 tabular-nums">
                           ▲{d.up} ▼{d.down} · {d.compared}건
                         </span>
+                        <span className={`shrink-0 text-xs text-slate-400 transition-transform ${active ? "rotate-90" : ""}`} aria-hidden>
+                          ›
+                        </span>
                       </button>
+                      {active && (
+                        <div className="border-t border-blue-100 bg-slate-50/60 px-4 pb-2 sheet-backdrop">
+                          <p className="pt-2.5 text-xs font-medium text-slate-500">
+                            {d.name} 아파트 거래 {guList.length}건 · {sort === "down" ? "많이 내린 순" : "많이 오른 순"}
+                          </p>
+                          <ul className="divide-y divide-slate-100">
+                            {guList.slice(0, guShown).map((m) => (
+                              <MoveRow key={`${m.complexId}-${m.areaKey}-${m.date}-${m.floor}-${m.price}`} m={m} gu="" />
+                            ))}
+                          </ul>
+                          <div className="flex gap-2 pt-1">
+                            {guList.length > guShown && (
+                              <button onClick={() => setGuShown((n) => n + GU_PAGE)} className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
+                                더 보기 <span className="text-xs text-slate-400">{guList.length - guShown}</span>
+                              </button>
+                            )}
+                            <button onClick={() => set({ gu: null })} className="flex-1 rounded-xl bg-white py-2.5 text-sm text-slate-500 hover:bg-slate-100">
+                              접기
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -197,13 +226,8 @@ export function MovesView() {
           <section aria-labelledby="deal-title" className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
               <h2 id="deal-title" className="text-lg font-bold">
-                {guName ?? "서울 전체"} 거래 {sort === "down" ? "하락순" : "상승순"} <span className="text-sm font-normal text-slate-400">{list.length}건</span>
+                서울 전체 거래 {sort === "down" ? "하락순" : "상승순"} <span className="text-sm font-normal text-slate-400">{list.length}건</span>
               </h2>
-              {gu && (
-                <button onClick={() => set({ gu: null })} className="text-sm text-slate-500 hover:text-slate-800">
-                  서울 전체 ›
-                </button>
-              )}
             </div>
             {list.length === 0 ? (
               <p className="rounded-2xl bg-white p-4 text-sm text-slate-500">직전 거래와 비교할 수 있는 거래가 없어요.</p>
@@ -219,12 +243,22 @@ export function MovesView() {
                 더 보기 <span className="text-xs text-slate-400">{list.length - shown}</span>
               </button>
             )}
-            <p className="text-[11px] text-slate-400">자료: 국토교통부 아파트 매매 실거래가 · 해제·직거래 제외 · 가장 최근 계약일 {data.latest ? dot(data.latest) : "-"}</p>
+            <p className="text-[11px] text-slate-400">자료: 국토교통부 아파트 매매 실거래가 · 해제·직거래 제외 · 가장 최근 계약일 {data.latest ? dot(data.latest) : "-"}
+              {data.updatedAt && ` · ${updatedText(data.updatedAt)} 기준`}
+            </p>
           </section>
         </>
       )}
     </main>
   );
+}
+
+/** 자료를 받아 온 시각 (오늘이면 시:분, 아니면 날짜) */
+function updatedText(iso: string) {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
+  const day = d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", timeZone: "Asia/Seoul" });
+  return `${day} ${t}`;
 }
 
 function MoveRow({ m, gu }: { m: Move; gu: string }) {

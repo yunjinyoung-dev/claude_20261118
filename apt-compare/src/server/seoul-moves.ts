@@ -27,6 +27,8 @@ export interface SeoulMovesResponse {
   moves: Move[];
   warnings: string[];
   source: "molit" | "sample";
+  /** 국토부 자료를 모아 온 시각 (ISO) */
+  updatedAt: string;
 }
 
 const SEOUL = REGIONS.filter((r) => r.sido === "서울특별시");
@@ -99,7 +101,7 @@ export async function getSeoulMoves(
   days: MovePeriod,
 ): Promise<SeoulMovesResponse> {
   const today = todayKST();
-  const { rows, warnings, source } = await seoulRowsCached(today);
+  const { rows, warnings, source, at } = await seoulRowsCached(today);
   const yesterday = shift(today, -1);
   // 직전일: 어제. 어제 계약이 하나도 없으면(주말·연휴) 어제 이전 가장 최근 계약일
   const dates = rows
@@ -126,5 +128,6 @@ export async function getSeoulMoves(
       .sort((a, b) => a.ratio - b.ratio),
     warnings,
     source,
+    updatedAt: new Date(at).toISOString(),
   };
 }

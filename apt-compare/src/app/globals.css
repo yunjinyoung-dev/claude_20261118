@@ -128,3 +128,4 @@ body {
 @media (prefers-reduced-motion: reduce) { .page-enter { animation: none; } }
 .dark .bg-white\/90 { background-color: rgb(20 28 43 / .9); }
 .dark .border-slate-200\/70 { border-color: rgb(40 52 73 / .7); }
+.dark .bg-slate-50\/60 { background-color: rgb(255 255 255 / .03); }
