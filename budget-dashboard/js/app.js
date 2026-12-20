@@ -469,6 +469,7 @@
   /** 붙여넣기로 추가: 아이폰에서 복사한 거래내역 글자를 폰 안에서 정리(무료) */
   function openPaste() {
     fillDescList();
+    fillScanMonth();
     $('#paste-box').hidden = false;
     if (!$('#paste-date').value) $('#paste-date').value = isoToday();
     $('#scan-list').innerHTML = '';
@@ -482,7 +483,18 @@
     if (!$('#scan').open) $('#scan').showModal();
   }
   /** 캡처 사진 → 폰 안에서 글자 읽기(무료) → 정리 */
-  let ocrBusy = false, ocrText = null, scanFromImg = false;
+  let ocrBusy = false, ocrText = null, scanFromImg = false, scanDropped = [];
+  /** 최근 달 목록 (YYYY-MM, 최근 먼저) */
+  function recentMonths(n) {
+    const r = [];
+    for (let i = 0; i < n; i++) { const d = new Date(today.getFullYear(), today.getMonth() - i, 1); r.push(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}`); }
+    return r;
+  }
+  function fillScanMonth() {
+    const sel = $('#scan-month'), v = sel.value;
+    sel.innerHTML = '<option value="">자동 — 날짜와 요일로 판단</option>' + recentMonths(24).map((m) => `<option value="${m}">${m.slice(0, 4)}년 ${+m.slice(5)}월</option>`).join('');
+    sel.value = v;
+  }
   async function runOcr(files) {
     files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
     if (!files.length || ocrBusy) return;
@@ -516,13 +528,14 @@
     if (!text.trim()) { st.className = 'status'; st.textContent = '붙여 넣은 글자가 없어요'; return; }
     const fd = $('#paste-date').value;
     scanFromImg = ocrText !== null && text === ocrText && !!(window.FreeOcr && FreeOcr.last); // 사진에서 읽은 그대로일 때만 사진 대조 검증
-    const res = PasteParse.parseText(text, data.tx, today, fd ? new Date(+fd.slice(0, 4), +fd.slice(5, 7) - 1, +fd.slice(8, 10)) : null);
+    const res = PasteParse.parseText(text, data.tx, today, fd ? new Date(+fd.slice(0, 4), +fd.slice(5, 7) - 1, +fd.slice(8, 10)) : null, { month: $('#scan-month').value });
+    scanDropped = res.dropped || [];
     showScanResult(res);
     if (scanItems.length) { $('#paste-box').hidden = true; $('#scan-more').hidden = false; }
   }
   function showScanResult(res) {
     scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
-    scanItems.forEach((t) => { if (t.dup || t.voided) t.on = false; }); // 이미 있는 내역·토스에서 취소된 결제는 체크 해제
+    scanItems.forEach((t) => { t.dupWeak = dupWeak(t); if ((t.dup && !t.dupWeak) || t.voided) t.on = false; }); // 이미 있는 내역·토스에서 취소된 결제는 체크 해제
     const st = $('#scan-status');
     const un = scanItems.filter((t) => t.tag === '미분류').length;
     st.className = scanItems.length ? 'status info' : 'status';
@@ -567,6 +580,14 @@
     const d0 = day(t.date);
     return data.tx.find((x) => x.amt === t.amount && Math.abs(day(x.date) - d0) <= 1) || null;
   }
+  /** 금액·날짜는 같은데 이름이 확실히 다른 '중복 의심' (예: 가계부 '쿠팡 7,600' ↔ 캡처 '세븐일레븐 7,600') → 체크는 두고 알림만 */
+  function dupWeak(t) {
+    if (!t.dup) return false;
+    const a = PasteParse.norm(t.desc || ''), b = PasteParse.norm(t.dup.desc || '');
+    if ((a.match(/[가-힣A-Za-z]/g) || []).length < 2 || (b.match(/[가-힣A-Za-z]/g) || []).length < 2 || /[ㄱ-ㅣ]/.test(t.desc || '')) return false;
+    for (let i = 0; i + 2 <= a.length; i++) if (b.includes(a.slice(i, i + 2))) return false;
+    return true;
+  }
   /** 캡처 결과를 가계부 월 시트 모양(B 기준일자 · C 금액 · D 사유 · E 참고 · F 메모)으로 보여 줌 */
   function renderScan() {
     const opt = (v) => TAGS.map((t) => `<option value="${t}"${t === v ? ' selected' : ''}>${t || '(없음)'}</option>`).join('');
@@ -584,7 +605,7 @@
       const exists = S.byMonth.has(sheet.slice(0, 4) + '-' + sheet.slice(4));
       let prev = '';
       html += `<div class="xl">
-        <div class="xl-tab"><b>${esc(sheet)}</b><span>${exists ? '시트 끝에 추가' : '새 시트'}</span></div>
+        <div class="xl-tab">${/^\d{6}$/.test(sheet) ? `<select class="xl-month" data-act="month" data-sheet="${sheet}" aria-label="이 묶음의 달 바꾸기" title="날짜의 달이 틀렸으면 여기서 바꾸세요 (일은 그대로)">${[...new Set([sheet.slice(0, 4) + '-' + sheet.slice(4)].concat(recentMonths(24)))].sort().reverse().map((m) => `<option value="${m}"${m.replace('-', '') === sheet ? ' selected' : ''}>${m.replace('-', '')}</option>`).join('')}</select>` : `<b>${esc(sheet)}</b>`}<span>${exists ? '시트 끝에 추가' : '새 시트'}</span>${idx.some((i) => scanItems[i].autoMonth) ? `<button type="button" class="btn small month-ok" data-act="month-ok" data-sheet="${sheet}" title="캡처에는 '19일 토요일'처럼 일·요일만 있어 달을 요일로 추정했어요">${+sheet.slice(4)}월 맞음 ✓</button>` : ''}</div>
         <div class="xl-scroll"><table class="xl-grid">
           <thead><tr><th class="rn"></th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th></tr></thead>
           <tbody><tr class="xl-head"><td class="rn">1</td><td>기준일자</td><td>금액</td><td>사유</td><td>참고</td><td>메모</td></tr>
@@ -599,7 +620,7 @@
               <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}</td>
               <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag)}</select></td>
               <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
-            </tr>${t.vf ? vfRow(t, i) : photoRow(t, i)}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td><td class="xl-f"></td></tr>` : ''}`;
+            </tr>${t.vf ? vfRow(t, i) : photoRow(t, i)}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ ${t.dupWeak ? '같은 날 같은 금액이 이미 있어요(이름은 다름)' : '이미 있는 내역 같아요'}: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — ${t.dupWeak ? '다른 거래면 그대로 저장' : '저장하려면 체크'}</td><td class="xl-f"></td></tr>` : ''}`;
           }).join('')}</tbody>
         </table></div>
         <div class="xl-sum">선택 ${on.length}건 · 소비 ${won(spend)}${inc ? ` · 입금 ${won(inc)}` : ''}${un ? ` · <b class="un-badge">미분류 ${un}건</b>` : ''}</div>
@@ -680,7 +701,9 @@
         const dd = new Date(t.date);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date) || isNaN(dd)) checks.push({ name: '날짜', level: 'bad', msg: '날짜 형식 오류' });
         else if (dd > today) checks.push({ name: '날짜', level: 'bad', msg: '미래 날짜' });
+        else if (t.wd >= 0 && dd.getDay() !== t.wd) checks.push({ name: '날짜', level: 'bad', msg: `사진의 요일(${'일월화수목금토'[t.wd]})과 날짜가 안 맞음` });
         else if (t.guessed || /날짜 확인/.test(t.memo || '')) checks.push({ name: '날짜', level: 'warn', msg: '날짜 줄을 확실히 못 읽어 추정' });
+        else if (t.autoMonth) checks.push({ name: '날짜', level: 'warn', msg: `달은 요일로 추정(${t.date.slice(0, 7)}) — 맞으면 표 위 「${+t.date.slice(5, 7)}월 맞음」` });
         else checks.push({ name: '날짜', level: 'ok', msg: '날짜 줄 확인' });
         // ⑤ 이름
         const nm = String(t.desc || '').trim();
@@ -690,7 +713,8 @@
         else checks.push({ name: '이름', level: 'warn', msg: '처음 보는 이름 — 사진과 비교' });
         // ⑥ 분류·중복·취소
         if (t.tag === '미분류') checks.push({ name: '분류', level: 'warn', msg: '미분류' });
-        if (t.dup) checks.push({ name: '중복', level: 'warn', msg: '이미 있는 내역 같음' });
+        if (t.conflict) checks.push({ name: '겹친 사진', level: 'bad', msg: `다른 사진에선 ${won(t.conflict)}으로 읽힘 — 사진 보고 금액 확인` });
+        if (t.dup) checks.push({ name: '중복', level: 'warn', msg: t.dupWeak ? `같은 날 같은 금액이 가계부에 있음(${t.dup.desc || '이름 없음'}) — 이름이 달라 체크는 둠` : '이미 있는 내역 같음' });
         if (t.voided) checks.push({ name: '취소', level: 'warn', msg: '토스에서 취소된 결제 — 저장 안 함' });
         let level = checks.some((c) => c.level === 'bad') ? 'bad' : checks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
         if (t.voided && level === 'bad') level = 'warn'; // 취소된 결제는 저장하지 않으니 고칠 필요 없음
@@ -708,12 +732,25 @@
           if (im.dark) img.push({ name: '다크 모드', level: 'ok', msg: '자동으로 뒤집어 읽음', show: true });
         }
         // 놓친 금액 줄: '…원'이 보이는데 표에 없는 줄
-        const usedLi = new Set(scanItems.map((t) => t.src && t.src.amt));
+        const usedLi = new Set(scanItems.concat(scanDropped).map((t) => t.src && t.src.amt));
         const missed = L.lines.map((o, i) => ({ o, i })).filter(({ o, i }) => !usedLi.has(i) && /[+\-−]?\s*\d{1,3}(?:,\d{3})+\s*원/.test(o.t) && !/잔액|평소|합계/.test(o.t));
         img.push({ name: '놓친 금액 줄', level: missed.length ? 'bad' : 'ok', msg: missed.length ? `${missed.length}줄 — 아래 그림 확인` : '없음', missed });
+        // 로고는 있는데 표에 없는 거래 줄: 토스는 거래마다 왼쪽에 로고가 있음 → 글자를 못 읽어 통째로 빠진 거래를 잡음
+        {
+          const usedAny = new Set(scanItems.concat(scanDropped).flatMap((t) => (t.src ? [t.src.amt, t.src.name] : [])));
+          const hs = (L.marks || []).map((m) => m.bbox.y1 - m.bbox.y0).sort((x, y) => x - y), mh = hs[hs.length >> 1] || 0;
+          const lone0 = (L.marks || []).filter((m) => !L.lines.some((o, i) => o.c === m.c && Math.min(o.bbox.y1, m.bbox.y1) - Math.max(o.bbox.y0, m.bbox.y0) > 0 && (usedAny.has(i) || o.cutT || /취소/.test(o.t))));
+          const lone = lone0.filter((m) => m.bbox.y1 - m.bbox.y0 >= mh * 0.85), part = lone0.filter((m) => m.bbox.y1 - m.bbox.y0 < mh * 0.85); // 덜 보이는 로고 = 제목·탭 밑에 걸린 줄
+          if (L.marks && L.marks.length) img.push({ name: '로고만 있는 줄', level: lone.length ? 'bad' : 'ok', msg: lone.length ? `${lone.length}줄 — 거래 로고는 있는데 표에 없음, 아래 그림 확인` : `거래 로고 ${L.marks.length - part.length}개 모두 표에 있음`, missed: lone.map((m) => ({ i: m, o: { t: '' } })) });
+          if (part.length) img.push({ name: '반쯤 가린 줄', level: 'warn', msg: `화면 위·아래에 걸려 반만 보이는 거래 ${part.length}줄 — 다른 사진에 온전히 있는지 그림 확인`, missed: part.map((m) => ({ i: m, o: { t: '' } })) });
+        }
+        const cutL = L.lines.map((o, i) => ({ o: { t: o.cutT }, i })).filter(({ o }) => o.t);
+        if (cutL.length) img.push({ name: '잘려서 뺀 줄', level: 'warn', msg: `사진 끝·탭 메뉴에 걸려 반만 보이는 금액 ${cutL.length}줄은 넣지 않았어요 — 다른 사진에 온전히 있는지 그림 확인`, missed: cutL });
         // 날짜 순서 (토스는 최근 날짜가 위)
-        const ds = scanItems.filter((t) => t.src).sort((a, b) => a.src.amt - b.src.amt).map((t) => t.date);
-        const desc = ds.every((d, i) => !i || d <= ds[i - 1]);
+        const desc = [...new Set(scanItems.map((t) => t.img || 0))].every((im) => {
+          const ds = scanItems.filter((t) => t.src && (t.img || 0) === im).sort((a, b) => a.src.amt - b.src.amt).map((t) => t.date);
+          return ds.every((d, i) => !i || d <= ds[i - 1]);
+        });
         if (L.lines.some((o) => o.blue != null)) img.push({ name: '날짜 순서', level: desc ? 'ok' : 'warn', msg: desc ? '위에서 아래로 최근→과거' : '순서가 뒤섞임 — 날짜 확인' });
       } else img.push({ name: '사진 대조', level: 'warn', msg: '붙여넣은 글자라 사진 대조 검사는 건너뜀' });
       // 점수
@@ -1220,14 +1257,16 @@
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
     $('#fab').addEventListener('click', () => openEntry(null));
-    $('#fab-scan').addEventListener('click', () => { if (AI_SCAN) return $('#scan-file').click(); openPaste(); $('#ocr-file').click(); });
+    $('#fab-scan').addEventListener('click', () => { if (AI_SCAN) return $('#scan-file').click(); openPaste(); }); // 달을 먼저 고를 수 있게 창만 엶
+    $('#scan-month').addEventListener('change', () => { if ($('#paste-text').value.trim() && scanItems.length) runPaste(); }); // 달을 바꾸면 다시 정리
     $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
     $('#paste-go').addEventListener('click', () => runPaste());
     $('#ocr-pick').addEventListener('click', () => $('#ocr-file').click());
     $('#scan-verify').addEventListener('click', () => runVerify());
     $('#scan-list').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-act]'); if (!b) return;
+      const b = e.target.closest('[data-act]'); if (!b || b.dataset.act === 'month') return;
       if (b.dataset.act === 'photo') photoOn = !photoOn;
+      else if (b.dataset.act === 'month-ok') scanItems.forEach((t) => { if (String(t.date).replace(/-/g, '').slice(0, 6) === b.dataset.sheet && t.autoMonth) { t.autoMonth = false; if (t.vf) t.vf = null; } });
       else if (b.dataset.act === 'seen-all') scanItems.forEach((t) => { if (t.src) t.seen = true; });
       const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y;
     });
@@ -1254,11 +1293,24 @@
       if (k === 'on') t.on = e.target.checked;
       else if (k === 'date') t.date = /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : v;
       else t[k] = e.target.value;
+      if (k === 'amount') t.conflict = null; // 사용자가 사진 보고 금액을 고침
       if (k !== 'on' && t.vf) { t.vf = null; row.classList.remove('vf-ok', 'vf-warn', 'vf-bad'); const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-vf')) nx.outerHTML = photoRow(t, +row.dataset.i); } // 고치면 그 줄 검증 결과는 지우고 사진만 남김
       if (k !== 'on' && k !== 'tag') { const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-photo')) { const c = nx.querySelector('.photo-cmp span'); if (c) { const tmp = document.createElement('tbody'); tmp.innerHTML = photoRow(t, +row.dataset.i); const n2 = tmp.querySelector('.photo-cmp span'); if (n2) c.innerHTML = n2.innerHTML; } } }
       if (k === 'on' || k === 'tag') { const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; }
     });
     $('#scan-list').addEventListener('change', (e) => { // 사유를 고르면 그 사유의 참고를 따라감
+      if (e.target.dataset.act === 'month') { // 묶음의 달 바꾸기: 일은 그대로, 달만
+        const from = e.target.dataset.sheet, to = e.target.value;
+        const [y, m] = to.split('-').map(Number), last = new Date(y, m, 0).getDate();
+        for (const t of scanItems) {
+          if (String(t.date).replace(/-/g, '').slice(0, 6) !== from) continue;
+          t.date = `${to}-${pad2(Math.min(+t.date.slice(8, 10), last))}`;
+          t.dup = findDup(t); t.dupWeak = dupWeak(t); if (t.dup && !t.dupWeak) t.on = false;
+          t.vf = null; t.monthSet = true; t.autoMonth = false;
+        }
+        const y0 = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y0;
+        return;
+      }
       const row = e.target.closest('[data-i]');
       if (row && e.target.dataset.k === 'date') { renderScan(); return; }
       if (!row || e.target.dataset.k !== 'desc') return;

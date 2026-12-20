@@ -133,6 +133,10 @@
   const TOSS_DAY = /^(?:[^\d\s]{1,2}\s*){0,3}(\d{1,2})\s?일\s*(\S)요일/; // 앞 잡음('블 . 12일토요일') 허용 // 요일 글자는 잘못 읽혀도('길요일') 날짜 숫자로
   const WEEKDAY_ONLY = /(?:^|\s)([월화수목금토일])요일$/; // 사진 글자 인식이 '11일'을 놓친 경우 ('ne 금요일')
   const WD = '일월화수목금토';
+  const NAV_W = '홈|혜택|토스페이|증권|전체|송금|메뉴|더보기|주식|쇼핑|내역|사용내역|카드\\s*사용내역|거래내역|입출금내역|이용내역|결제내역|카드내역';
+  const NAVBAR = new RegExp(`^(?:[‹<〈←]\\s*)?(?:(?:${NAV_W})[\\s_ㆍ·|]*){1,6}$`);
+  const FILTER_TAB = /^(?:(?:전체|카드|입\s*[ㆍ·]?\s*출금|투자|페이|기타|페이\s*[ㆍ·]\s*기타)[\s_ㆍ·|]*){3,}$/; // 토스 사용내역 위 거르개 탭
+  const SEG = /^─+\s*사진\s*\d+\s*─+$/; // 사진 경계 (글자 인식이 사진마다 넣음)
   /** 사진 글자 인식(OCR)에서 흔한 실수 고치기: '원'→'&', 'ー38,930', 부호만 있고 '원'이 빠진 금액 */
   function ocrFix(line) {
     return line
@@ -149,7 +153,7 @@
   const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
   /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
   function nameParts(t) {
-    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ~\-]\s(?=\S)/g, ' → ').trim(), memo = '';
+    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ~\-ㅜㅠㅡ—–→]\s(?=\S)/g, ' → ').trim(), memo = '';
     // 앞쪽 잡음 조각 ('9 . 쿠팡이츠', '?하 . 쿠팡이츠', 'ⓒ 쿠팡') 떼기: 숫자·기호뿐, 기호 섞인 한 글자, 짧은 소문자
     const junk = (w) => /^[^가-힣A-Za-z]+$/.test(w) || (/[^가-힣A-Za-z0-9]/.test(w) && (w.match(/[가-힣A-Za-z]/g) || []).length <= 1) || /^[a-z]{1,3}$/.test(w);
     const ws = name.split(' ');
@@ -165,6 +169,7 @@
       name = o.join(' ');
     }
     // 토스: '가맹점 | 카드', '취소 | 가맹점 | 카드', '토스쇼핑 | 상품명 | 카드'
+    name = name.replace(/\s+ㅣ\s*|\s*ㅣ\s+|\s*ㅣ$/g, ' | '); // 'ㅣ'로 읽힌 구분선
     let parts = name.split(/\s*\|\s*/).filter(Boolean);
     let voided = false;
     if (parts.length > 1 && /^취소$/.test(parts[0])) { voided = true; parts = parts.slice(1); }
@@ -176,7 +181,7 @@
     } else name = parts[0] || '';
     const ar = name.split(/\s*→\s*/);
     if (ar.length > 1) { name = ar[0]; memo = '→ ' + ar.slice(1).join(' → '); }
-    name = name.replace(/^내\s*(?=[가-힣A-Za-z]{1,10}(?:계좌|통장)$)/, ''); // 토스 '내 신한계좌 → …'의 '내'
+    name = name.replace(/^내\s*(?=[가-힣A-Za-z]{1,10}\s?(?:계좌|통장)$)/, ''); // 토스 '내 신한계좌 → …'의 '내'
     return { name: name.trim(), memo: memo.trim(), voided };
   }
 
@@ -184,12 +189,218 @@
    * text: 붙여넣은 글자, tx: 지금 가계부 내역(패턴용), today: Date, fallbackDate: 날짜 없는 줄에 쓸 날짜
    * 반환: { transactions: [{date, amount, desc, tag, memo, raw}], note }
    */
-  function parseText(text, tx, today = new Date(), fallbackDate = null) {
+  function parseText(text, tx, today = new Date(), fallbackDate = null, opts = {}) {
     const dict = buildDict(tx || []);
+    today = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const fm = /^(\d{4})-(\d{2})$/.exec(opts.month || '');
+    const forced = fm ? { y: +fm[1], m: +fm[2] } : null; // 사용자가 고른 달
     // 줄마다 원래 몇 번째 줄인지 기억 (사진 검증에서 캡처의 그 줄을 찾아 보여 주려고)
-    const lines = [], lidx = [];
-    String(text || '').replace(/\r/g, '').split('\n').forEach((s0, i) => { const v = ocrFix(s0.replace(/\s+/g, ' ').trim()); if (v) { lines.push(v); lidx.push(i); } });
-    const signed = lines.some((l) => /(^|\s)[+\-−–]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/.test(l));
+    const all = [], allIdx = [];
+    String(text || '').replace(/\r/g, '').split('\n').forEach((s0, i) => { const v = ocrFix(s0.replace(/\s+/g, ' ').trim()); if (v) { all.push(v); allIdx.push(i); } });
+    const signed = all.some((l) => /(^|\s)[+\-−–]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/.test(l));
+    // 사진마다 따로 읽음 (사진 순서가 뒤섞여 있어도 날짜가 서로 끌려가지 않게)
+    const segs = [];
+    { let cur = { lines: [], lidx: [] }, img = 0;
+      all.forEach((l, i) => { if (SEG.test(l)) { if (cur.lines.length) segs.push(cur); cur = { lines: [], lidx: [], img: ++img }; return; } cur.img = cur.img || img; cur.lines.push(l); cur.lidx.push(allIdx[i]); });
+      if (cur.lines.length) segs.push(cur); }
+    const outs = segs.map((sg) => parseSeg(sg.lines, sg.lidx, sg.img || 0));
+    // 겹치게 찍은 사진: 한 사진의 끝 부분과 다른 사진의 앞 부분이 같은 내역이면 한 번만
+    const key = (t) => `${t.amount}|${t.tag === '입금' ? '+' : '-'}|${t.voided ? 'v' : ''}`;
+    const sameDay = (a, b) => a.date === b.date || a.guessed || b.guessed || ((a.autoMonth || b.autoMonth) && a.date.slice(8) === b.date.slice(8)); // 달만 추정이면 일이 같으면 같은 날일 수 있음
+    // A 의 끝부분과 B 의 앞부분에서 같은 순서로 나오는 같은 내역(한쪽이 한 줄을 놓쳤어도 맞춤) → B 쪽 것을 뺄 목록
+    const align = (A, B) => {
+      const a0 = Math.max(0, A.length - 12), As = A.slice(a0), Bs = B.slice(0, 12);
+      const L = As.map(() => Bs.map(() => 0));
+      for (let i = As.length - 1; i >= 0; i--) for (let j = Bs.length - 1; j >= 0; j--) {
+        const eq = key(As[i]) === key(Bs[j]) && sameDay(As[i], Bs[j]);
+        L[i][j] = Math.max(eq ? 1 + ((L[i + 1] || [])[j + 1] || 0) : 0, (L[i + 1] || [])[j] || 0, L[i][j + 1] || 0);
+      }
+      const pairs = [];
+      for (let i = 0, j = 0; i < As.length && j < Bs.length;) {
+        if (key(As[i]) === key(Bs[j]) && sameDay(As[i], Bs[j]) && L[i][j] === 1 + ((L[i + 1] || [])[j + 1] || 0)) { pairs.push([a0 + i, j]); i++; j++; }
+        else if (((L[i + 1] || [])[j] || 0) >= (L[i][j + 1] || 0)) i++; else j++;
+      }
+      if (!pairs.length) return null;
+      // 겹침이라면: A 쪽 짝은 A 의 맨 끝 근처까지, B 쪽 짝은 B 의 맨 앞 근처부터 이어져야 함
+      const lastA = pairs[pairs.length - 1][0], firstB = pairs[0][1];
+      if (A.length - 1 - lastA > 1 || firstB > 1) return null;
+      if (pairs.length === 1 && (lastA !== A.length - 1 || firstB !== 0)) return null;
+      return pairs;
+    };
+    let dupDrop = 0;
+    const dropSet = outs.map(() => new Set());
+    for (let a = 0; a < outs.length; a++) for (let b = a + 1; b < outs.length; b++) {
+      const ab = align(outs[a], outs[b]), ba = align(outs[b], outs[a]);
+      if (ab && (!ba || ab.length >= ba.length)) ab.forEach((p) => dropSet[b].add(p[1]));
+      else if (ba) ba.forEach((p) => dropSet[a].add(p[1]));
+    }
+    // 겹친 구간 바로 앞의 짝 없는 두 줄(A 쪽·B 쪽)이 이름이 같으면 = 같은 거래를 한쪽이 잘못 읽은 것 (예: 2,300 ↔ 20,900)
+    //  → 아래 사진(B) 맨 윗줄은 제목 밑에 가려 잘못 읽기 쉬우니 B 쪽은 빼고, 금액이 서로 다르면 A 쪽에 '금액 확인' 표시
+    const nk = (t) => norm(t.desc || '').replace(/[^가-힣a-z0-9]/g, '');
+    const simName = (a, b) => { const x = nk(a), y = nk(b); if (x.length < 2 || y.length < 2) return false; for (let i = 0; i + 2 <= x.length; i++) if (y.includes(x.slice(i, i + 2))) return true; return false; };
+    for (let a = 0; a < outs.length; a++) for (let b = 0; b < outs.length; b++) {
+      if (a === b) continue;
+      const pr = align(outs[a], outs[b]);
+      if (!pr) continue;
+      const [ia, ib] = pr[0];
+      if (ib < 1 || ia < 1 || dropSet[b].has(ib - 1)) continue;
+      const A1 = outs[a][ia - 1], B1 = outs[b][ib - 1];
+      if (pr.some((p) => p[0] === ia - 1) || (!B1.chk && (A1.tag === '입금') !== (B1.tag === '입금')) || !!A1.voided !== !!B1.voided) continue; // 깨진 금액('-노92 ,06 원')은 부호도 못 믿음
+      if (!(simName(A1, B1) || B1.chk || !nk(B1))) continue;
+      dropSet[b].add(ib - 1);
+      if (A1.amount !== B1.amount && !B1.chk) { A1.conflict = B1.amount; A1.chk = true; A1.memo = [A1.memo, `겹친 사진에선 ${B1.amount.toLocaleString('ko-KR')}원으로 읽힘 · 금액 확인`].filter(Boolean).join(' · '); }
+    }
+    // 머리글 없이 시작하는 사진 윗줄(날짜 줄이 위로 지나감): 이어지는 앞 사진의 마지막 날짜를 씀
+    //  - 겹친 내역으로 이어짐이 확인되면 그 날짜로 확정, 아니면 가장 가까운 앞 사진의 날짜로 추정(확인 표시 유지)
+    const link = outs.map(() => null); // b → { a, pairs } (b 의 앞부분이 a 의 끝부분과 겹침)
+    for (let a = 0; a < outs.length; a++) for (let b = 0; b < outs.length; b++) {
+      if (a === b) continue;
+      const pr = align(outs[a], outs[b]);
+      if (pr && (!link[b] || pr.length > link[b].pairs.length)) link[b] = { a, pairs: pr };
+    }
+    // 겹친 두 사진의 같은 내역 날짜가 달이 다르게 정해졌으면(요일이 같은 달), 위 사진의 날짜 줄에 이어서 아래 사진의 날짜를 다시 정함
+    {
+      const fixed = new Set();
+      for (let round = 0; round < outs.length; round++) outs.forEach((B, b) => {
+        const lk = link[b];
+        if (!lk || fixed.has(b) || (link[lk.a] && !fixed.has(lk.a) && round < outs.length - 1)) return;
+        const A = outs[lk.a];
+        if (!lk.pairs.some(([ia, ib]) => !B[ib].top && A[ia].date !== B[ib].date && !A[ia].guessed && !B[ib].guessed)) return;
+        fixed.add(b);
+        const hs = (B.H || []).filter((h) => h.D != null || h.d);
+        if (!hs.length) return;
+        const clones = (A.H || []).filter((h) => h.d && !h.guess).map((h) => ({ d: h.d }));
+        hs.forEach((h) => { if (h.D != null) { h.d = null; h.amb = false; } });
+        resolveHeaders(clones.concat(hs));
+        for (const t of B) if (t.h && t.h.d) {
+          t.date = iso(t.h.d); t.guessed = !!t.h.guess;
+          const ms = t.memo.split(' · ').filter((x) => x && x !== '날짜 확인'); if (t.guessed) ms.push('날짜 확인'); t.memo = ms.join(' · ');
+          t.autoMonth = (!forced && !t.h.month && (t.h.D != null || t.h.wd >= 0)) || !!t.h.amb;
+        }
+      });
+    }
+    const firstHdr = (o) => { const x = o.find((t) => !t.top); return x ? x.date : null; };
+    outs.forEach((o, b) => {
+      const tops = o.filter((t, j) => t.top && !dropSet[b].has(j));
+      if (!tops.length) return;
+      let src = null, sure = false;
+      if (link[b]) {
+        const A = outs[link[b].a];
+        const pt = link[b].pairs.find((p) => o[p[1]].top); // 같은 묶음(머리글 위)에서 겹친 내역 → 같은 날
+        if (pt) { src = A[pt[0]]; sure = !src.guessed; }
+        else { const p0 = link[b].pairs[0]; src = A[p0[0] - 1] || null; } // 겹친 내역 바로 앞 → 추정
+      }
+      if (!src) {
+        const f = firstHdr(o);
+        let best = null;
+        // 다른 사진의 맨 끝: 마지막 날짜 줄(그 아래 거래가 이 사진으로 넘어옴), 없으면 마지막 거래
+        outs.forEach((A, a) => {
+          if (a === b || !A.length) return;
+          const hs = (A.H || []).filter((h) => h.d && !h.unread), lh = hs[hs.length - 1];
+          const lastT = A[A.length - 1];
+          const hAfter = lh && A.every((t) => !t.h || t.h === lh || (A.H.indexOf(t.h) < A.H.indexOf(lh))) && A.H.indexOf(lh) >= A.H.indexOf(lastT.h);
+          const L = lh && hAfter ? { date: iso(lh.d), autoMonth: (!forced && !lh.month) || !!lh.amb, guessed: !!lh.guess } : lastT;
+          if (L.guessed || (f && L.date <= f)) return; if (!best || L.date < best.date) best = L;
+        });
+        src = best;
+      }
+      if (!src) return;
+      for (const t of tops) {
+        t.date = src.date; t.autoMonth = src.autoMonth;
+        if (sure) { t.guessed = false; t.memo = t.memo.split(' · ').filter((x) => x !== '날짜 확인').join(' · '); }
+      }
+    });
+    const out = [], dropped = [];
+    outs.forEach((o, i) => o.forEach((t, j) => { if (dropSet[i].has(j)) { dupDrop++; dropped.push(t); } else out.push(t); }));
+    const transactions = out;
+    const un = transactions.filter((t) => t.tag === '미분류').length;
+    const note = transactions.length
+      ? [un ? `지난 가계부에서 찾지 못했거나 분류가 갈리는 ${un}건은 미분류로 두었어요.` : '', dupDrop ? `겹쳐 찍힌 사진의 같은 내역 ${dupDrop}건은 한 번만 넣었어요.` : ''].filter(Boolean).join(' ')
+      : '거래를 찾지 못했어요. 금액이 든 글자를 붙여 넣었는지 확인해 주세요.';
+    return { transactions, note, segments: segs.length, dupDrop, dropped };
+
+  /**
+   * 날짜 머리글('19일 토요일')의 연·월 정하기
+   * - 후보: 최근 400일(고른 달이 있으면 그 달과 앞 달) 중 '일'과 '요일'이 모두 맞는 날 (요일이 없으면 '일'만 맞는 날 = 확인 표시)
+   * - 토스는 위가 최근: 위→아래로 날짜가 늘지 않고, 이웃 머리글 사이가 62일 이내인 조합 중 가장 많이 맞는 것 (같으면 최근)
+   * - 맞출 수 없는 머리글(숫자를 잘못 읽음)은 이웃 날짜 사이의 그 요일로 채우고 확인 표시
+   */
+  function resolveHeaders(H) {
+    const DAY = 864e5;
+    const win = (h) => {
+      if (forced) return [new Date(forced.y, forced.m - 2, 1), new Date(Math.min(+new Date(forced.y, forced.m, 0), +today))];
+      if (h.month) { // 화면에 '11월' 머리글
+        let y = h.year || today.getFullYear();
+        if (!h.year && new Date(y, h.month - 1, 1) > today) y--;
+        return [new Date(y, h.month - 1, 1), new Date(Math.min(+new Date(y, h.month, 0), +today))];
+      }
+      return [new Date(+today - 400 * DAY), today];
+    };
+    const cands = H.map((h) => {
+      if (h.d) return [{ d: h.d, s: 2 }];
+      if (!h.D) return [];
+      const [lo, hi] = win(h), r = [];
+      for (let y = hi.getFullYear(), mo = hi.getMonth(); new Date(y, mo + 1, 0) >= lo; mo--) {
+        if (mo < 0) { mo = 11; y--; }
+        if (h.D > new Date(y, mo + 1, 0).getDate()) continue;
+        const d = new Date(y, mo, h.D);
+        if (d < lo || d > hi) continue;
+        const wdOk = h.wd >= 0 && d.getDay() === h.wd;
+        if (h.wd >= 0 && !wdOk) continue;
+        r.push({ d, s: (wdOk ? 2 : 1) + (forced && d.getMonth() === forced.m - 1 ? 0.05 : 0) + (+d - +lo) / (+hi - +lo + 1) * 0.01 });
+      }
+      return r;
+    });
+    // DP: best[i][j] = i번째 머리글을 후보 j로 정했을 때 위쪽까지의 최고 점수
+    const best = cands.map((c) => c.map(() => ({ v: -1, p: null })));
+    for (let i = 0; i < H.length; i++) cands[i].forEach((c, j) => {
+      let v = c.s, p = null;
+      for (let i2 = 0; i2 < i; i2++) cands[i2].forEach((c2, j2) => {
+        if (signed && (+c.d > +c2.d || +c2.d - +c.d > 62 * DAY)) return;
+        const w = best[i2][j2].v + c.s;
+        if (w > v) { v = w; p = [i2, j2]; }
+      });
+      best[i][j] = { v, p };
+    });
+    // 아래쪽 DP: i번째를 후보 j로 정했을 때 그 아래까지의 최고 점수 → 위+아래 = 그 후보를 지나는 가장 좋은 날짜 배치
+    const bwd = cands.map((c) => c.map(() => 0));
+    for (let i = H.length - 1; i >= 0; i--) cands[i].forEach((c, j) => {
+      let v = c.s;
+      for (let i2 = i + 1; i2 < H.length; i2++) cands[i2].forEach((c2, j2) => {
+        if (signed && (+c2.d > +c.d || +c.d - +c2.d > 62 * DAY)) return;
+        v = Math.max(v, bwd[i2][j2] + c.s);
+      });
+      bwd[i][j] = v;
+    });
+    let top = null;
+    best.forEach((row, i) => row.forEach((b, j) => { if (!top || b.v > top.v) top = { v: b.v, i, j }; }));
+    const pick = new Map();
+    for (let q = top && [top.i, top.j]; q; q = best[q[0]][q[1]].p) pick.set(q[0], cands[q[0]][q[1]]);
+    H.forEach((h, i) => {
+      const c = pick.get(i); h.d = c ? c.d : null; h.guess = !c || c.s < 2;
+      // 다른 날짜로 정해도 거의 같은 점수로 앞뒤가 맞으면 = 사진만으로는 달을 못 가림 (2026년 2월↔3월처럼 요일이 같은 달)
+      if (c && forced) h.amb = cands[i].some((x, j) => +x.d !== +c.d && x.s >= 2 && best[i][j].v + bwd[i][j] - x.s >= top.v - 0.9); // 점수 차가 달 가산점(0.05)·최근 가산점 수준뿐이면 같은 셈
+    });
+    // 못 정한 머리글: 아래 날짜 다음의 그 요일(위 날짜를 넘지 않게) → 없으면 위 날짜 이전의 그 요일
+    H.forEach((h, i) => {
+      if (h.d) return;
+      const below = H.slice(i + 1).find((x) => x.d && pick.has(H.indexOf(x)));
+      const above = H.slice(0, i).reverse().find((x) => x.d);
+      let d = null;
+      if (h.wd >= 0) {
+        if (below) { d = new Date(below.d); do d.setDate(d.getDate() + 1); while (d.getDay() !== h.wd); if (above && d > above.d) d = null; }
+        if (!d && above) { d = new Date(above.d); do d.setDate(d.getDate() - 1); while (d.getDay() !== h.wd); }
+        if (!d) { const [, hi] = win(h); d = new Date(hi); while (d.getDay() !== h.wd) d.setDate(d.getDate() - 1); }
+      } else if (h.unread && (above || below)) { // 못 읽은 날짜 줄 = 위·아래와 다른 날: 아래 날짜 다음 날(위 날짜보다 앞), 아니면 위 날짜 전날
+        if (below) { d = new Date(below.d); d.setDate(d.getDate() + 1); if ((above && d >= above.d) || d > today) d = null; }
+        if (!d && above) { d = new Date(above.d); d.setDate(d.getDate() - 1); }
+        if (!d) d = new Date(below.d);
+      } else d = above ? new Date(above.d) : below ? new Date(below.d) : new Date(win(h)[1]);
+      h.d = d; h.guess = true;
+    });
+  }
+
+  function parseSeg(lines, lidx, img) {
 
     // 1) 줄 → 토큰 (날짜 머리글 / 금액 / 이름 후보), 잡음은 버림
     const toks = [];
@@ -203,23 +414,18 @@
       curLi = lidx[n];
       let m;
       if ((m = MONTH_HEAD.exec(line))) { month = +m[2]; year = m[1] ? +m[1] : null; continue; }
-      if ((m = TOSS_DAY.exec(line))) {
-        const mo = month || today.getMonth() + 1;
-        let dt = new Date(year || today.getFullYear(), mo - 1, +m[1]);
-        if (!year && dt > today) dt = new Date(dt.getFullYear() - 1, mo - 1, +m[1]);
-        if (WD[dt.getDay()] === m[2] || WD.indexOf(m[2]) < 0) { toks.push({ k: 'date', d: dt }); continue; }
-        toks.push({ k: 'date', d: null, wd: WD.indexOf(m[2]), mo, year }); continue; // 날짜 숫자를 잘못 읽음 → 요일로 맞춤
+      if (/^\[날짜 줄 못 읽음\]$/.test(line)) { toks.push({ k: 'date', d: null, D: null, wd: -1, month, year, unread: true }); continue; }
+      if ((m = TOSS_DAY.exec(line))) { // '19일 토요일' — 달은 아래에서 요일로 맞춰 정함
+        if (+m[1] >= 1 && +m[1] <= 31) { toks.push({ k: 'date', d: null, D: +m[1], wd: WD.indexOf(m[2]), month, year }); continue; }
+        toks.push({ k: 'date', d: null, D: null, wd: WD.indexOf(m[2]), month, year }); continue;
       }
-      if ((m = /^(?:[^\d\s]{1,2}\s*){0,3}(\d{1,2})\s?일\s*(?:평소보다|$)/.exec(line))) { // '22일 평소보다 많이씀' (요일을 놓침)
-        const mo = month || today.getMonth() + 1;
-        let dt = new Date(year || today.getFullYear(), mo - 1, +m[1]);
-        if (!year && dt > today) dt = new Date(dt.getFullYear() - 1, mo - 1, +m[1]);
-        toks.push({ k: 'date', d: dt, guess: true }); continue; // 요일 없이 읽힌 날짜는 확인 표시
+      if ((m = /^(?:[^\d\s]{1,2}\s*){0,3}(\d{1,2})\s?일\s*(?:평소보다|$)/.exec(line)) && +m[1] >= 1 && +m[1] <= 31) { // '22일 평소보다 많이씀' (요일을 놓침)
+        toks.push({ k: 'date', d: null, D: +m[1], wd: -1, month, year }); continue;
       }
       if (line.length <= 12 && (m = WEEKDAY_ONLY.exec(line)) && !/\d{1,3}(?:,\d{3})/.test(line)) {
-        toks.push({ k: 'date', d: null, wd: WD.indexOf(m[1]), mo: month || today.getMonth() + 1, year }); continue;
+        toks.push({ k: 'date', d: null, D: null, wd: WD.indexOf(m[1]), month, year }); continue;
       }
-      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) { calAt = toks.length; continue; } // 달력 숫자·일별 합계 줄
+      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) { if (!toks.some((x) => x.k === 'date')) calAt = toks.length; continue; } // 달력 숫자·일별 합계 줄 (첫 날짜 줄 위에서만 = 아래쪽 잡음 숫자 줄이 덮어쓰지 않게)
       const chk = /\[금액 확인\]/.test(line);
       if (chk) line = line.replace(/\s*\[금액 확인\]/, '');
       const d = dateOf(line, today);
@@ -238,43 +444,13 @@
         continue;
       }
       if (!hasWord(line) || LOGO.test(line) || STOP.test(line) || NOT_TX.test(line)) continue; // 달력 숫자·요일·탭·로고
+      if (NAVBAR.test(line) || FILTER_TAB.test(line)) continue; // 아래 탭 메뉴 '홈 혜택 토스페이 증권 전체', 화면 제목
       if (TIME.test(line) && line.replace(TIME, '').replace(/[|·•\s]/g, '').length <= 6) continue; // '14:23 | 체크카드'
-      if (/^(?:[월화수목금토일]\s*){2,}$/.test(line)) continue;
+      if (/^(?:[월화수목금토일]\s*){2,}$/.test(line) || /^\S?\s*요일$/.test(line)) continue; // 요일 줄 조각
       toks.push({ k: 'txt', t: line });
     }
 
-    // 요일만 읽힌 날짜 머리글: 토스는 최근 날짜가 위 → 아래 날짜보다 뒤, 위 날짜보다 앞인 그 요일
-    toks.forEach((t, i) => {
-      if (t.k !== 'date' || t.d) return;
-      const below = toks.slice(i + 1).find((x) => x.k === 'date' && x.d);
-      const above = toks.slice(0, i).reverse().find((x) => x.k === 'date' && x.d);
-      let d = null;
-      if (below) { d = new Date(below.d); do d.setDate(d.getDate() + 1); while (d.getDay() !== t.wd); }
-      else if (above) { d = new Date(above.d); do d.setDate(d.getDate() - 1); while (d.getDay() !== t.wd); }
-      else {
-        d = new Date(t.year || today.getFullYear(), t.mo, 0); // 그 달 말일부터 거꾸로
-        if (d > today) d = new Date(today);
-        while (d.getDay() !== t.wd) d.setDate(d.getDate() - 1);
-      }
-      t.d = d;
-    });
-
-    // 토스는 최근 날짜가 위: 위 날짜보다 늦은 날짜 머리글은 잘못 읽은 것('12일'→'22일') → 고쳐 보고, 안 되면 하루 전으로 + 날짜 확인
-    if (signed) {
-      let prev = null;
-      for (const t of toks) {
-        if (t.k !== 'date' || !t.d) continue;
-        if (prev && (t.d >= prev || prev - t.d > 45 * 864e5)) {
-          const day = t.d.getDate(), s2 = String(day);
-          const cands = [s2.length === 2 ? +('1' + s2[1]) : null, s2.length === 2 ? +s2[1] : null, s2.length === 2 ? +('0' + s2[1]) : null].filter((x) => x && x >= 1);
-          let fixed = null;
-          for (const c of cands) { const d = new Date(prev.getFullYear(), prev.getMonth(), c); if (d < prev) { fixed = d; break; } }
-          if (!fixed) { fixed = new Date(prev); fixed.setDate(fixed.getDate() - 1); }
-          t.d = fixed; t.guess = true;
-        }
-        prev = t.d;
-      }
-    }
+    resolveHeaders(toks.filter((t) => t.k === 'date'));
 
     // 2) 배치 판단: 날짜 머리글 바로 뒤에 금액이 오면 '금액 → 아래 이름'(새 토스 화면)
     let vAfter = 0, vBefore = 0;
@@ -290,14 +466,14 @@
 
     // 3) 금액마다 이름·날짜 붙이기
     const used = new Set();
-    let cur = null, curGuess = false;
+    let cur = null, curGuess = false, curWd = -1, curAuto = false, curH = null;
     const calBefore = calAt; // 이 위치 앞의 금액은 달력 영역
     const firstDate = toks.findIndex((x) => x.k === 'date');
     // 첫 날짜 머리글을 못 읽은 채 시작하는 캡처: 그 위 거래는 아래 날짜의 다음 날로 (날짜 확인 표시)
     const guessTop = firstDate > 0 && !(calBefore >= 0 && calBefore <= firstDate) ? (() => { const d = new Date(toks[firstDate].d); d.setDate(d.getDate() + 1); return d > today ? new Date(today) : d; })() : null;
     const out = [];
     toks.forEach((t, i) => {
-      if (t.k === 'date') { cur = t.d; curGuess = !!t.guess; return; }
+      if (t.k === 'date') { curH = t; cur = t.d; curGuess = !!t.guess; curWd = t.wd >= 0 ? t.wd : -1; curAuto = (!forced && !t.month && (t.D != null || t.wd >= 0)) || !!t.amb; return; }
       if (t.k !== 'amt') return;
       if (signed && firstDate > i && !t.d && calBefore >= 0 && calBefore <= firstDate) return; // 달력·탭 영역(첫 날짜 머리글 위)의 합계는 거래가 아님
       let sign = t.sign;
@@ -306,7 +482,8 @@
       let raw = t.same, memo = '', nameLi = t.same ? t.li : -1;
       let dd = t.d || cur;
       let guessed = !t.d && curGuess;
-      if (!dd && guessTop && i < firstDate) { dd = guessTop; guessed = true; }
+      let top = false;
+      if (!dd && guessTop && i < firstDate) { dd = guessTop; guessed = true; top = true; }
       if (!raw) {
         const order = after ? [1, -1] : [-1, 1];
         const score = (x) => (/\s\|\s|\||→/.test(x) ? 20 : 0) + (x.match(/[가-힣]/g) || []).length + (realName(x) ? 5 : 0);
@@ -321,8 +498,16 @@
             if (used.has(j) || /\*/.test(x.t)) continue;
             if (bestJ < 0 || score(x.t) > score(toks[bestJ].t)) bestJ = j;
           }
-          // 토스: 금액 바로 다음(가장 가까운) '|'·'→' 든 줄이 이름 (그 아래 '취소 | …'는 다음 거래)
-          for (let j = i + dir, n = 0; j >= 0 && j < toks.length && n < 3; j += dir) {
+          // 토스: 금액 바로 아래 줄이 이름. 그 사이의 로고 잡음('빼 _', '으')만 건너뜀 (그 아래 '취소 | …'는 다음 거래)
+          if (signed && after && dir === 1) {
+            for (let j = i + 1, n = 0; j < toks.length && n < 3; j++) {
+              const x = toks[j];
+              if (x.k !== 'txt') break;
+              n++;
+              if (used.has(j) || /\*/.test(x.t)) continue;
+              if (/\||→/.test(x.t) || realName(nameParts(x.t).name)) { bestJ = j; break; }
+            }
+          } else for (let j = i + dir, n = 0; j >= 0 && j < toks.length && n < 3; j += dir) {
             const x = toks[j];
             if (x.k === 'date' && sms) continue;
             if (x.k !== 'txt') break;
@@ -340,18 +525,14 @@
       const voided = np.voided || /^취소\b/.test(t.same || '');
       dd = dd || fallbackDate || today;
       const c = classify(raw || '(이름 없음)', sign, dict, signed);
-      out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : '미분류',
-        memo: [voided ? '취소된 결제 (저장 안 함)' : '', c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, guessed: !!guessed, chk: !!t.chk, src: { amt: t.li, name: nameLi } });
+      out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : sign === '+' ? '입금' : '미분류', // 이름을 못 읽어도 '+' 금액은 들어온 돈
+        memo: [voided ? '취소된 결제 (저장 안 함)' : '', c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, guessed: !!guessed, top, chk: !!t.chk, wd: !t.d && dd === cur ? curWd : -1, autoMonth: !t.d && (dd === cur ? curAuto : !!guessTop && !forced), h: !t.d && dd === cur ? curH : null, src: { amt: t.li, name: nameLi } });
     });
 
-    // 같은 날·같은 금액·같은 이름 중복(겹쳐 찍은 캡처) 제거 — 토스처럼 날짜·부호가 있는 화면에서만
-    const seen = new Set();
-    const transactions = !signed ? out : out.filter((t) => { const k = `${t.date}|${t.amount}|${t.raw}`; if (seen.has(k)) return false; seen.add(k); return true; });
-    const un = transactions.filter((t) => t.tag === '미분류').length;
-    const note = transactions.length
-      ? (un ? `지난 가계부에서 찾지 못했거나 분류가 갈리는 ${un}건은 미분류로 두었어요.` : '')
-      : '거래를 찾지 못했어요. 금액이 든 글자를 붙여 넣었는지 확인해 주세요.';
-    return { transactions, note };
+    out.forEach((t) => { t.img = img; });
+    out.H = toks.filter((t) => t.k === 'date');
+    return out;
+  }
   }
 
   global.PasteParse = { parseText, buildDict, classify, norm };

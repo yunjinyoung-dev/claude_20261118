@@ -405,3 +405,9 @@ td.vf-bad, .vf-chip.vf-bad { color: #e53e3e; }
 .edit-badge { font-size: 10px; padding: 0 5px; border-radius: 4px; background: #d69e2e; color: #fff; vertical-align: 1px; }
 .entry-xl { font-size: 12px; color: var(--muted); background: var(--xl-head); border-radius: 8px; padding: 8px 10px; margin: 4px 0 0; line-height: 1.5; }
 .entry-xl b { color: var(--text); }
+
+/* 캡처 달 고르기 */
+.paste-month { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 8px; }
+.paste-month select { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, transparent); color: inherit; }
+.xl-tab select.xl-month { font: inherit; font-weight: 700; color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; background: transparent; }
+.xl-tab .month-ok { margin-left: auto; padding: 2px 8px; font-size: 12px; min-height: 0; }

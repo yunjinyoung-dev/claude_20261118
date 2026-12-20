@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>우리집 가계부 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=202612201344">
+  <link rel="stylesheet" href="css/style.css?v=202612201508">
 </head>
 <body>
   <header class="top">
@@ -206,6 +206,7 @@
     <form id="scan-form" method="dialog" autocomplete="off">
       <div class="sheet-head"><h2 id="scan-title">캡처로 추가</h2><button id="scan-cancel" type="button" class="btn icon" aria-label="닫기">✕</button></div>
       <div id="paste-box" class="paste-box">
+        <label class="paste-month">캡처 속 내역의 달 <select id="scan-month" aria-label="캡처 속 내역의 달"></select></label>
         <button id="ocr-pick" type="button" class="btn primary ocr-pick">캡처 사진 고르기</button>
         <p class="hint">토스 사용내역·카드 문자 캡처를 고르면 폰 안에서 글자를 읽어 바로 정리해요. 무료, 사진은 밖으로 나가지 않아요. 여러 장 한 번에 골라도 돼요.</p>
         <p class="hint paste-or">또는 글자를 직접 붙여넣기 (메모장의 「이름 금액」 목록 등)</p>
@@ -265,12 +266,12 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
 
-  <script src="js/xlsx.js?v=202612201344"></script>
-  <script src="js/parse.js?v=202612201344"></script>
-  <script src="js/charts.js?v=202612201344"></script>
-  <script src="js/original-export.js?v=202612201344"></script>
-  <script src="js/ocr.js?v=202612201344"></script>
-  <script src="js/paste-parse.js?v=202612201344"></script>
-  <script src="js/app.js?v=202612201344"></script>
+  <script src="js/xlsx.js?v=202612201508"></script>
+  <script src="js/parse.js?v=202612201508"></script>
+  <script src="js/charts.js?v=202612201508"></script>
+  <script src="js/original-export.js?v=202612201508"></script>
+  <script src="js/ocr.js?v=202612201508"></script>
+  <script src="js/paste-parse.js?v=202612201508"></script>
+  <script src="js/app.js?v=202612201508"></script>
 </body>
 </html>
