@@ -90,7 +90,7 @@ export function NewsSection({ page = false }: { page?: boolean }) {
 
   return (
     <section aria-labelledby="news-title" className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className={`flex items-center justify-between gap-2 ${page ? "pr-12" : ""}`}>
         <div className="flex min-w-0 items-baseline gap-2">
           {page ? (
             <h1 id="news-title" className="text-[22px] font-extrabold tracking-tight">
