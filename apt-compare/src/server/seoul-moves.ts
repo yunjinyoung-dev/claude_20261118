@@ -75,7 +75,7 @@ async function seoulRows(): Promise<{
       results.find((x) => x.status === "rejected") as PromiseRejectedResult
     ).reason;
   const warnings = failed.size
-    ? [`일부 구 자료를 불러오지 못했어요: ${[...failed].join(", ")}`]
+    ? [`일부 구 자료를 아직 못 받았어요(${[...failed].join(", ")}). 1분쯤 뒤 새로고침하면 채워져요.`]
     : [];
   return { rows, warnings, source: provider.name };
 }
