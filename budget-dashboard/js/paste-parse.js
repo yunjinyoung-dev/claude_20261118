@@ -176,6 +176,7 @@
     } else name = parts[0] || '';
     const ar = name.split(/\s*→\s*/);
     if (ar.length > 1) { name = ar[0]; memo = '→ ' + ar.slice(1).join(' → '); }
+    name = name.replace(/^내\s*(?=[가-힣A-Za-z]{1,10}(?:계좌|통장)$)/, ''); // 토스 '내 신한계좌 → …'의 '내'
     return { name: name.trim(), memo: memo.trim(), voided };
   }
 

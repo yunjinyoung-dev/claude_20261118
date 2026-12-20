@@ -376,7 +376,7 @@
     if (!os.length) return '';
     const c = os[0].c, src = c.color || c;
     const same = os.filter((o) => o.c === c);
-    const y0 = Math.max(0, Math.min(...same.map((o) => o.bbox.y0)) - 10), y1 = Math.min(c.height, Math.max(...same.map((o) => o.bbox.y1)) + 10);
+    const y0 = Math.max(0, Math.min(...same.map((o) => o.bbox.y0)) - 22), y1 = Math.min(c.height, Math.max(...same.map((o) => o.bbox.y1)) + 24);
     const x1 = Math.min(c.width, Math.max(...same.map((o) => o.bbox.x1)) + 16);
     const k = Math.min(1, 560 / x1);
     const cc = document.createElement('canvas');

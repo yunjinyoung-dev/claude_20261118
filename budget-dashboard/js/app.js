@@ -552,20 +552,43 @@
               <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}</td>
               <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag)}</select></td>
               <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
-            </tr>${t.vf ? vfRow(t, i) : ''}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td><td class="xl-f"></td></tr>` : ''}`;
+            </tr>${t.vf ? vfRow(t, i) : photoRow(t, i)}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td><td class="xl-f"></td></tr>` : ''}`;
           }).join('')}</tbody>
         </table></div>
         <div class="xl-sum">선택 ${on.length}건 · 소비 ${won(spend)}${inc ? ` · 입금 ${won(inc)}` : ''}${un ? ` · <b class="un-badge">미분류 ${un}건</b>` : ''}</div>
       </div>`;
     }
-    $('#scan-list').innerHTML = html;
+    $('#scan-list').innerHTML = photoBar() + html;
     updateScanSave();
+  }
+  /* ---------- 사진 대조: 줄마다 캡처의 그 부분을 붙여 눈으로 비교 ---------- */
+  let photoOn = true;
+  function rowImg(t) {
+    if (t.img === undefined) t.img = scanFromImg && t.src && window.FreeOcr ? FreeOcr.thumb([t.src.amt, t.src.name].filter((x) => x >= 0)) : '';
+    return t.img;
+  }
+  function seenBox(t) {
+    return `<label class="seen${t.seen ? ' on' : ''}"><input type="checkbox" data-k="seen"${t.seen ? ' checked' : ''}> 눈으로 확인</label>`;
+  }
+  function photoRow(t, i) {
+    if (!photoOn || !rowImg(t)) return '';
+    return `<tr class="xl-vf xl-photo${t.seen ? ' seen-row' : ''}" data-i="${i}"><td class="rn">${t.seen ? '👁' : '📷'}</td><td colspan="4">
+      <img class="vf-img" src="${t.img}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b class="${t.tag === '입금' ? 'in' : ''}">${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b> · ${esc(String(t.date || ''))}</span>${seenBox(t)}</div>
+    </td><td class="xl-f"></td></tr>`;
+  }
+  function photoBar() {
+    if (!scanFromImg || !scanItems.some((t) => t.src)) return '';
+    const withImg = scanItems.filter((t) => t.src), seen = withImg.filter((t) => t.seen).length;
+    return `<div class="photo-bar"><button type="button" class="btn small" data-act="photo">${photoOn ? '사진 대조 끄기' : '사진 대조 켜기'}</button>
+      <span>눈으로 확인 <b>${seen}/${withImg.length}</b>${seen === withImg.length ? ' ✓' : ''}</span>
+      ${photoOn && seen < withImg.length ? '<button type="button" class="btn small ghost" data-act="seen-all">모두 확인함</button>' : ''}</div>`;
   }
   /* ---------- 검증 (채점표) ---------- */
   const VF_ICON = { ok: '✓', warn: '!', bad: '✕' };
   function vfRow(t, i) {
+    const img = rowImg(t) || t.vf.img;
     return `<tr class="xl-vf" data-i="${i}"><td class="rn vf-${t.vf.level}">${VF_ICON[t.vf.level]}</td><td colspan="4">
-      ${t.vf.img ? `<img class="vf-img" src="${t.vf.img}" alt="캡처의 이 줄">` : ''}
+      ${img ? `<img class="vf-img" src="${img}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b>${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b></span>${seenBox(t)}</div>` : ''}
       <div class="vf-chips">${t.vf.checks.map((c) => `<span class="vf-chip vf-${c.level}" title="${esc(c.msg)}">${VF_ICON[c.level]} ${esc(c.name)}${c.level !== 'ok' || c.show ? ` · ${esc(c.msg)}` : ''}</span>`).join('')}</div>
     </td><td class="xl-f"></td></tr>`;
   }
@@ -1154,6 +1177,12 @@
     $('#paste-go').addEventListener('click', () => runPaste());
     $('#ocr-pick').addEventListener('click', () => $('#ocr-file').click());
     $('#scan-verify').addEventListener('click', () => runVerify());
+    $('#scan-list').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      if (b.dataset.act === 'photo') photoOn = !photoOn;
+      else if (b.dataset.act === 'seen-all') scanItems.forEach((t) => { if (t.src) t.seen = true; });
+      const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y;
+    });
     $('#paste-clear').addEventListener('click', () => {
       $('#paste-text').value = '';
       $('#scan-status').textContent = '';
@@ -1173,10 +1202,12 @@
       if (!row || !k) return;
       const t = scanItems[+row.dataset.i];
       const v = e.target.value.trim();
+      if (k === 'seen') { t.seen = e.target.checked; const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; return; }
       if (k === 'on') t.on = e.target.checked;
       else if (k === 'date') t.date = /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : v;
       else t[k] = e.target.value;
-      if (k !== 'on' && t.vf) { t.vf = null; row.classList.remove('vf-ok', 'vf-warn', 'vf-bad'); const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-vf')) nx.remove(); } // 고치면 그 줄 검증 결과는 지움
+      if (k !== 'on' && t.vf) { t.vf = null; row.classList.remove('vf-ok', 'vf-warn', 'vf-bad'); const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-vf')) nx.outerHTML = photoRow(t, +row.dataset.i); } // 고치면 그 줄 검증 결과는 지우고 사진만 남김
+      if (k !== 'on' && k !== 'tag') { const nx = row.nextElementSibling; if (nx && nx.classList.contains('xl-photo')) { const c = nx.querySelector('.photo-cmp span'); if (c) { const tmp = document.createElement('tbody'); tmp.innerHTML = photoRow(t, +row.dataset.i); const n2 = tmp.querySelector('.photo-cmp span'); if (n2) c.innerHTML = n2.innerHTML; } } }
       if (k === 'on' || k === 'tag') { const y = $('#scan-list').scrollTop; renderScan(); $('#scan-list').scrollTop = y; }
     });
     $('#scan-list').addEventListener('change', (e) => { // 사유를 고르면 그 사유의 참고를 따라감
