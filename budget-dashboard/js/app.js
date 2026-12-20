@@ -432,7 +432,35 @@
     $('#scan-more').hidden = true;
     if (!$('#scan').open) $('#scan').showModal();
   }
-  function runPaste() {
+  /** 캡처 사진 → 폰 안에서 글자 읽기(무료) → 정리 */
+  let ocrBusy = false;
+  async function runOcr(files) {
+    files = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name));
+    if (!files.length || ocrBusy) return;
+    openPaste();
+    ocrBusy = true;
+    const st = $('#scan-status');
+    $('#paste-box').hidden = true;
+    $('#scan-list').innerHTML = '';
+    st.className = 'status info';
+    try {
+      const text = await FreeOcr.readImages(files, (msg, r) => {
+        st.innerHTML = `<span class="spinner" aria-hidden="true"></span> ${esc(msg)}${r > 0 && r < 1 ? ` ${Math.round(r * 100)}%` : ''}`;
+      });
+      $('#paste-text').value = text;
+      runPaste(true);
+      if (!scanItems.length) {
+        $('#paste-box').hidden = false;
+        st.className = 'status';
+        st.textContent = '사진에서 거래를 찾지 못했어요. 읽은 글자를 아래에 넣어 뒀으니 고쳐서 정리하기를 눌러 보세요.';
+      }
+    } catch (e) {
+      $('#paste-box').hidden = false;
+      st.className = 'status';
+      st.textContent = (e && e.message) || '글자를 읽지 못했어요';
+    } finally { ocrBusy = false; }
+  }
+  function runPaste(fromOcr) {
     const text = $('#paste-text').value;
     const st = $('#scan-status');
     if (!text.trim()) { st.className = 'status'; st.textContent = '붙여 넣은 글자가 없어요'; return; }
@@ -1014,9 +1042,11 @@
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
     $('#fab').addEventListener('click', () => openEntry(null));
-    $('#fab-scan').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
+    $('#fab-scan').addEventListener('click', () => { if (AI_SCAN) return $('#scan-file').click(); openPaste(); $('#ocr-file').click(); });
     $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
-    $('#paste-go').addEventListener('click', runPaste);
+    $('#paste-go').addEventListener('click', () => runPaste());
+    $('#ocr-pick').addEventListener('click', () => $('#ocr-file').click());
+    $('#ocr-file').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; runOcr(fs); });
     $('#paste-clip').addEventListener('click', async () => {
       try { $('#paste-text').value = await navigator.clipboard.readText(); runPaste(); }
       catch (e) { $('#scan-status').className = 'status'; $('#scan-status').textContent = '클립보드를 읽지 못했어요. 칸을 길게 눌러 붙여넣기 해 주세요.'; }

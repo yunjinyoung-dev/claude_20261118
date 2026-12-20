@@ -117,13 +117,25 @@
     return null;
   }
 
-  const TOSS_DAY = /^(\d{1,2})일\s*[월화수목금토일]요일/; // '11일 금요일' (월은 위 '12월' 머리글)
+  const TOSS_DAY = /^(\d{1,2})일\s*([월화수목금토일])요일/;
+  const WEEKDAY_ONLY = /(?:^|\s)([월화수목금토일])요일$/; // 사진 글자 인식이 '11일'을 놓친 경우 ('ne 금요일')
+  const WD = '일월화수목금토';
+  /** 사진 글자 인식(OCR)에서 흔한 실수 고치기: '원'→'&', 'ー38,930', 부호만 있고 '원'이 빠진 금액 */
+  function ocrFix(line) {
+    return line
+      .replace(/[—―ー–](?=\d)/g, '-')
+      .replace(/(\d{1,3}(?:,\d{3})+)\s*[&#윈웬뭔퀀](?=\s|$)/g, '$1원')
+      .replace(/(^|\s)([+\-−]\s*\d{1,3}(?:,\d{3})+)\s*$/, '$1$2원');
+  }
+  const realName = (x) => /[가-힣]{2}|[A-Z]{2}/.test(x); // '208 디', 'copes' 같은 로고 잡음은 이름이 아님 // '11일 금요일' (월은 위 '12월' 머리글)
   const MONTH_HEAD = /^[◀<\s]*(?:(20\d{2})년\s*)?(\d{1,2})월[▶>\s]*$/; // '12월', '2026년 12월'
   const LOGO = /^[a-z][a-z\s.]{1,15}$/; // 'coupang', 'eats' 같은 로고 글자
   const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
   /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
   function nameParts(t) {
-    let name = String(t || '').trim(), memo = '';
+    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s>\s/g, ' → ').trim(), memo = '';
+    // 앞쪽 잡음 조각 ('9 . 쿠팡이츠', 'ⓒ 쿠팡') 떼기
+    name = name.replace(/^(?:(?:[^가-힣A-Za-z\s]+|[a-z]{1,3})\s+)+(?=[가-힣A-Za-z])/, '');
     const bar = name.split(/\s*\|\s*/);
     if (bar.length > 1) { name = bar[0]; if (/→/.test(bar.slice(1).join(' '))) memo = bar.slice(1).join(' '); }
     const ar = name.split(/\s*→\s*/);
@@ -137,7 +149,7 @@
    */
   function parseText(text, tx, today = new Date(), fallbackDate = null) {
     const dict = buildDict(tx || []);
-    const lines = String(text || '').replace(/\r/g, '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map((s) => ocrFix(s.replace(/\s+/g, ' ').trim())).filter(Boolean);
     const signed = lines.some((l) => /(^|\s)[+\-−–]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/.test(l));
 
     // 1) 줄 → 토큰 (날짜 머리글 / 금액 / 이름 후보), 잡음은 버림
@@ -150,8 +162,13 @@
         const mo = month || today.getMonth() + 1;
         let dt = new Date(year || today.getFullYear(), mo - 1, +m[1]);
         if (!year && dt > today) dt = new Date(dt.getFullYear() - 1, mo - 1, +m[1]);
-        toks.push({ k: 'date', d: dt }); continue;
+        if (WD[dt.getDay()] === m[2]) { toks.push({ k: 'date', d: dt }); continue; }
+        toks.push({ k: 'date', d: null, wd: WD.indexOf(m[2]), mo, year }); continue; // 날짜 숫자를 잘못 읽음 → 요일로 맞춤
       }
+      if (line.length <= 12 && (m = WEEKDAY_ONLY.exec(line)) && !/\d{1,3}(?:,\d{3})/.test(line)) {
+        toks.push({ k: 'date', d: null, wd: WD.indexOf(m[1]), mo: month || today.getMonth() + 1, year }); continue;
+      }
+      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line)) continue; // 달력 숫자·일별 합계 줄
       const d = dateOf(line, today);
       const am = amountIn(line);
       if (d && !am) { toks.push({ k: 'date', d }); continue; }
@@ -162,7 +179,7 @@
         const sign = am[1] ? (am[1] === '+' ? '+' : '-') : '';
         const clean = (x) => x.replace(TIME, '').replace(/\[?web발신\]?|승인|일시불|\d+개월|할부|체크|신용|\(\d{3,4}\)|\d{1,2}[./]\d{1,2}|누적.*$|잔액.*$/gi, '').replace(/[+\-−–]?\s*\d{1,3}(?:,\d{3})+원?/g, '').replace(/\(\s*\)/g, '').trim();
         const here = clean(line.slice(0, am.index)), after = clean(line.slice(am.index + am[0].length));
-        const same = [here, after].find((x) => x && hasWord(x) && !STOP.test(x)) || '';
+        const same = [here, after].find((x) => x && hasWord(x) && !STOP.test(x) && realName(x)) || '';
         toks.push({ k: 'amt', sign, amount, same, d, cancel: /취소/.test(line) });
         continue;
       }
@@ -171,6 +188,22 @@
       if (/^(?:[월화수목금토일]\s*){2,}$/.test(line)) continue;
       toks.push({ k: 'txt', t: line });
     }
+
+    // 요일만 읽힌 날짜 머리글: 토스는 최근 날짜가 위 → 아래 날짜보다 뒤, 위 날짜보다 앞인 그 요일
+    toks.forEach((t, i) => {
+      if (t.k !== 'date' || t.d) return;
+      const below = toks.slice(i + 1).find((x) => x.k === 'date' && x.d);
+      const above = toks.slice(0, i).reverse().find((x) => x.k === 'date' && x.d);
+      let d = null;
+      if (below) { d = new Date(below.d); do d.setDate(d.getDate() + 1); while (d.getDay() !== t.wd); }
+      else if (above) { d = new Date(above.d); do d.setDate(d.getDate() - 1); while (d.getDay() !== t.wd); }
+      else {
+        d = new Date(t.year || today.getFullYear(), t.mo, 0); // 그 달 말일부터 거꾸로
+        if (d > today) d = new Date(today);
+        while (d.getDay() !== t.wd) d.setDate(d.getDate() - 1);
+      }
+      t.d = d;
+    });
 
     // 2) 배치 판단: 날짜 머리글 바로 뒤에 금액이 오면 '금액 → 아래 이름'(새 토스 화면)
     let vAfter = 0, vBefore = 0;
