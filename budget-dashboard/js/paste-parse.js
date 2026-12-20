@@ -23,7 +23,7 @@
   }
   const AMT_LINE = /^([+\-−–]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원?$/;
   const TIME = /\b\d{1,2}:\d{2}\b/;
-  const NOT_TX = /잔액|누적|한도|포인트|적립|결제\s*예정|청구\s*예정|이용\s*가능|합계|총\s*(?:지출|수입)|이번\s*달|지난\s*달/;
+  const NOT_TX = /잔액|평소보다|누적|한도|포인트|적립|결제\s*예정|청구\s*예정|이용\s*가능|합계|총\s*(?:지출|수입)|이번\s*달|지난\s*달/;
   const STOP = /^(?:입·출금|입출금|투자|페이·기타|페이 · 기타|더보기|체크카드|신용카드|카드|이체|입금|출금|결제|송금|자동이체|전체|내역|검색|필터|최신순|과거순|월별|입출금|\d+건|[|·•\-—]+|일시불|할부|승인|취소|\[?web발신\]?)$/i;
   const EAT = /카페|커피|순대|한우|곱창|곱돌|식사|밥집|아이스|빙수|떡|설기|빵|베이커리|스타벅스|투썸|이디야|메가.?커피|빽다방|컴포즈|배달의민족|배민|요기요|쿠팡이츠|편의점|GS25|지에스25|CU|씨유|세븐일레븐|이마트24|식당|치킨|피자|버거|맥도날드|롯데리아|버거킹|베이커리|파리바게|뚜레쥬르|떡볶이|분식|국밥|김밥|초밥|스시|고기|갈비|족발|보쌈|반점|짜장|마라|쌀국수|레스토랑|주점|포차|호프|베이글|도넛|던킨|배스킨|설빙/i;
   const SELF = /^내\s|적금|저축|예금|파킹|모으기|토스뱅크\s*통장|비상금|청약/;
@@ -130,7 +130,7 @@
     return null;
   }
 
-  const TOSS_DAY = /^(\d{1,2})일\s*([월화수목금토일])요일/;
+  const TOSS_DAY = /^(\d{1,2})\s?일\s*(\S)요일/; // 요일 글자는 잘못 읽혀도('길요일') 날짜 숫자로
   const WEEKDAY_ONLY = /(?:^|\s)([월화수목금토일])요일$/; // 사진 글자 인식이 '11일'을 놓친 경우 ('ne 금요일')
   const WD = '일월화수목금토';
   /** 사진 글자 인식(OCR)에서 흔한 실수 고치기: '원'→'&', 'ー38,930', 부호만 있고 '원'이 빠진 금액 */
@@ -139,6 +139,7 @@
       .replace(/[—―ー–](?=\d)/g, '-')
       .replace(/(\d,)(\d{1,2}) (\d{1,2})(?=[^\d,]|$)/g, (m, a, b, c) => ((b + c).length === 3 ? a + b + c : m)) // '21,51 0원'
       .replace(/(\d{1,3}(?:,\d{3})+)\s*[&#윈웬뭔퀀d](?=\s|$)/g, '$1원')
+      .replace(/(\d)\s*[윈웬뭔퀀환](?=\s|$)/g, '$1원') // '500환'
       .replace(/(^|\s)([+\-−]\s*\d{1,3}(?:,\d{3})+)\s*$/, (m, a, b, i, all) => ((all.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 ? m : a + b + '원')); // 달력 합계 줄은 그대로
   }
   const realName = (x) => /[가-힣]{2}|[A-Z]{2}/.test(x); // '208 디', 'copes' 같은 로고 잡음은 이름이 아님 // '11일 금요일' (월은 위 '12월' 머리글)
@@ -147,7 +148,7 @@
   const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
   /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
   function nameParts(t) {
-    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ]\s(?=\S)/g, ' → ').trim(), memo = '';
+    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ~\-]\s(?=\S)/g, ' → ').trim(), memo = '';
     // 앞쪽 잡음 조각 ('9 . 쿠팡이츠', 'ⓒ 쿠팡') 떼기
     name = name.replace(/^(?:(?:[^가-힣A-Za-z\s]+|[a-z]{1,3})\s+)+(?=[가-힣A-Za-z])/, '');
     const bar = name.split(/\s*\|\s*/);
@@ -168,6 +169,7 @@
 
     // 1) 줄 → 토큰 (날짜 머리글 / 금액 / 이름 후보), 잡음은 버림
     const toks = [];
+    let calAt = -1; // 달력·탭 영역이 끝난 토큰 위치
     let month = null, year = null;
     for (const line of lines) {
       let m;
@@ -176,13 +178,13 @@
         const mo = month || today.getMonth() + 1;
         let dt = new Date(year || today.getFullYear(), mo - 1, +m[1]);
         if (!year && dt > today) dt = new Date(dt.getFullYear() - 1, mo - 1, +m[1]);
-        if (WD[dt.getDay()] === m[2]) { toks.push({ k: 'date', d: dt }); continue; }
+        if (WD[dt.getDay()] === m[2] || WD.indexOf(m[2]) < 0) { toks.push({ k: 'date', d: dt }); continue; }
         toks.push({ k: 'date', d: null, wd: WD.indexOf(m[2]), mo, year }); continue; // 날짜 숫자를 잘못 읽음 → 요일로 맞춤
       }
       if (line.length <= 12 && (m = WEEKDAY_ONLY.exec(line)) && !/\d{1,3}(?:,\d{3})/.test(line)) {
         toks.push({ k: 'date', d: null, wd: WD.indexOf(m[1]), mo: month || today.getMonth() + 1, year }); continue;
       }
-      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) continue; // 달력 숫자·일별 합계 줄
+      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) { calAt = toks.length; continue; } // 달력 숫자·일별 합계 줄
       const d = dateOf(line, today);
       const am = amountIn(line);
       if (d && !am) { toks.push({ k: 'date', d }); continue; }
@@ -235,17 +237,22 @@
     // 3) 금액마다 이름·날짜 붙이기
     const used = new Set();
     let cur = null;
-    const firstDate = toks.findIndex((x) => x.k === 'date') < 0 ? -1 : toks.findIndex((x) => x.k === 'date');
+    const calBefore = calAt; // 이 위치 앞의 금액은 달력 영역
+    const firstDate = toks.findIndex((x) => x.k === 'date');
+    // 첫 날짜 머리글을 못 읽은 채 시작하는 캡처: 그 위 거래는 아래 날짜의 다음 날로 (날짜 확인 표시)
+    const guessTop = firstDate > 0 && !(calBefore >= 0 && calBefore <= firstDate) ? (() => { const d = new Date(toks[firstDate].d); d.setDate(d.getDate() + 1); return d > today ? new Date(today) : d; })() : null;
     const out = [];
     toks.forEach((t, i) => {
       if (t.k === 'date') { cur = t.d; return; }
       if (t.k !== 'amt') return;
-      if (signed && firstDate > i && !t.d) return; // 첫 날짜 머리글 위(탭·달력 합계)는 거래가 아님
+      if (signed && firstDate > i && !t.d && calBefore >= 0 && calBefore <= firstDate) return; // 달력·탭 영역(첫 날짜 머리글 위)의 합계는 거래가 아님
       let sign = t.sign;
       // 새 토스: 부호 없는 파란 금액 = 들어온 돈 (이름이 같은 줄에 있어도) / 예전 화면: 이름 없는 금액 = 잔액
       if (signed && !sign) { if (after || t.same) sign = '+'; else return; }
       let raw = t.same, memo = '';
       let dd = t.d || cur;
+      let guessed = false;
+      if (!dd && guessTop && i < firstDate) { dd = guessTop; guessed = true; }
       if (!raw) {
         const order = after ? [1, -1] : [-1, 1];
         const score = (x) => (/\s\|\s|\||→/.test(x) ? 20 : 0) + (x.match(/[가-힣]/g) || []).length + (realName(x) ? 5 : 0);
@@ -271,7 +278,7 @@
       dd = dd || fallbackDate || today;
       const c = classify(raw || '(이름 없음)', sign, dict, signed);
       out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : '미분류',
-        memo: [c.memo, memo, t.cancel ? '승인 취소' : ''].filter(Boolean).join(' · '), raw: raw || '' });
+        memo: [c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : ''].filter(Boolean).join(' · '), raw: raw || '' });
     });
 
     // 같은 날·같은 금액·같은 이름 중복(겹쳐 찍은 캡처) 제거 — 토스처럼 날짜·부호가 있는 화면에서만
