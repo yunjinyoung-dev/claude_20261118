@@ -24,7 +24,7 @@
   const AMT_LINE = /^([+\-−–]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원?$/;
   const TIME = /\b\d{1,2}:\d{2}\b/;
   const NOT_TX = /잔액|누적|한도|포인트|적립|결제\s*예정|청구\s*예정|이용\s*가능|합계|총\s*(?:지출|수입)|이번\s*달|지난\s*달/;
-  const STOP = /^(?:체크카드|신용카드|카드|이체|입금|출금|결제|송금|자동이체|전체|내역|검색|필터|최신순|과거순|월별|입출금|\d+건|[|·•\-—]+|일시불|할부|승인|취소|\[?web발신\]?)$/i;
+  const STOP = /^(?:입·출금|입출금|투자|페이·기타|페이 · 기타|더보기|체크카드|신용카드|카드|이체|입금|출금|결제|송금|자동이체|전체|내역|검색|필터|최신순|과거순|월별|입출금|\d+건|[|·•\-—]+|일시불|할부|승인|취소|\[?web발신\]?)$/i;
   const EAT = /카페|커피|순대|한우|곱창|곱돌|식사|밥집|아이스|빙수|떡|설기|빵|베이커리|스타벅스|투썸|이디야|메가.?커피|빽다방|컴포즈|배달의민족|배민|요기요|쿠팡이츠|편의점|GS25|지에스25|CU|씨유|세븐일레븐|이마트24|식당|치킨|피자|버거|맥도날드|롯데리아|버거킹|베이커리|파리바게|뚜레쥬르|떡볶이|분식|국밥|김밥|초밥|스시|고기|갈비|족발|보쌈|반점|짜장|마라|쌀국수|레스토랑|주점|포차|호프|베이글|도넛|던킨|배스킨|설빙/i;
   const SELF = /^내\s|적금|저축|예금|파킹|모으기|토스뱅크\s*통장|비상금|청약/;
 
@@ -88,10 +88,12 @@
       }
     }
     if (sign === '+') return { desc, tag: '입금', memo: '' };
+    if (/송금|충전|이체/.test(raw) && !dict.by.get(k)) return { desc: String(raw).trim(), tag: '미분류', memo: '이체·충전?' };
     if (sure(e)) return { desc, tag: e.tag, memo: '' };
     if (EAT.test(raw)) return { desc, tag: '외식배달', memo: '' };
     if (SELF.test(raw)) return { desc, tag: '미분류', memo: '본인 계좌 이체?' };
-    if (transfers && /^[가-힣]{2,3}$/.test(clean) && !e) return { desc, tag: '미분류', memo: '사람 이름 이체?' };
+    if (/송금|충전|이체|출금/.test(raw)) return { desc: String(raw).trim(), tag: '미분류', memo: '이체·충전?' };
+    if (transfers && /^[가-힣]{2,3}$/.test(String(raw).trim()) && !e) return { desc, tag: '미분류', memo: '사람 이름 이체?' };
     return { desc, tag: '미분류', memo: e ? `예전 참고가 갈림(${Object.entries(e.tags).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t, n]) => `${t || '없음'} ${n}`).join(', ')})` : '' };
   }
 
@@ -115,68 +117,119 @@
     return null;
   }
 
+  const TOSS_DAY = /^(\d{1,2})일\s*[월화수목금토일]요일/; // '11일 금요일' (월은 위 '12월' 머리글)
+  const MONTH_HEAD = /^[◀<\s]*(?:(20\d{2})년\s*)?(\d{1,2})월[▶>\s]*$/; // '12월', '2026년 12월'
+  const LOGO = /^[a-z][a-z\s.]{1,15}$/; // 'coupang', 'eats' 같은 로고 글자
+  const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
+  /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
+  function nameParts(t) {
+    let name = String(t || '').trim(), memo = '';
+    const bar = name.split(/\s*\|\s*/);
+    if (bar.length > 1) { name = bar[0]; if (/→/.test(bar.slice(1).join(' '))) memo = bar.slice(1).join(' '); }
+    const ar = name.split(/\s*→\s*/);
+    if (ar.length > 1) { name = ar[0]; memo = '→ ' + ar.slice(1).join(' → '); }
+    return { name: name.trim(), memo: memo.trim() };
+  }
+
   /**
-   * text: 붙여넣은 글자, tx: 지금 가계부 내역(패턴용), today: Date
+   * text: 붙여넣은 글자, tx: 지금 가계부 내역(패턴용), today: Date, fallbackDate: 날짜 없는 줄에 쓸 날짜
    * 반환: { transactions: [{date, amount, desc, tag, memo, raw}], note }
    */
   function parseText(text, tx, today = new Date(), fallbackDate = null) {
     const dict = buildDict(tx || []);
     const lines = String(text || '').replace(/\r/g, '').split('\n').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const signed = lines.some((l) => /(^|\s)[+\-−–]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원/.test(l));
-    let cur = null; // 지금 날짜
-    let name = ''; // 금액 앞에 나온 이름
-    let lastWasTx = false;
-    const out = [];
-    for (let li = 0; li < lines.length; li++) {
-      const line = lines[li];
+
+    // 1) 줄 → 토큰 (날짜 머리글 / 금액 / 이름 후보), 잡음은 버림
+    const toks = [];
+    let month = null, year = null;
+    for (const line of lines) {
+      let m;
+      if ((m = MONTH_HEAD.exec(line))) { month = +m[2]; year = m[1] ? +m[1] : null; continue; }
+      if ((m = TOSS_DAY.exec(line))) {
+        const mo = month || today.getMonth() + 1;
+        let dt = new Date(year || today.getFullYear(), mo - 1, +m[1]);
+        if (!year && dt > today) dt = new Date(dt.getFullYear() - 1, mo - 1, +m[1]);
+        toks.push({ k: 'date', d: dt }); continue;
+      }
       const d = dateOf(line, today);
       const am = amountIn(line);
-      if (d && !am) { cur = d; name = ''; lastWasTx = false; continue; } // 날짜 머리글
-      if (NOT_TX.test(line) && !(am && am[1])) { lastWasTx = false; continue; } // 잔액·누적 등
+      if (d && !am) { toks.push({ k: 'date', d }); continue; }
       if (am) {
-        const sign = am[1] ? (am[1] === '+' ? '+' : '-') : '';
-        // 부호 있는 금액이 있는 화면(토스)에서는 부호 없는 금액 = 잔액 → 건너뜀
-        if (signed && !sign) { lastWasTx = false; continue; }
+        if (NOT_TX.test(line) && !am[1]) continue; // 잔액·누적
         const amount = +am[2].replace(/,/g, '');
         if (!amount) continue;
-        // 같은 줄에 이름이 있으면 그걸, 없으면 바로 앞 이름
-        let here = line.slice(0, am.index).replace(TIME, '').replace(/\[?web발신\]?|승인|일시불|\d+개월|할부|체크|신용|\(\d{3,4}\)|\d{1,2}[./]\d{1,2}/gi, '').trim();
-        let after = line.slice(am.index + am[0].length).replace(TIME, '').replace(/일시불|\d+개월|할부|승인|누적.*$|잔액.*$|\d{1,2}[./]\d{1,2}/g, '').trim();
-        after = after.replace(/\(\s*\)/g, '').trim();
-        let raw = (here && !STOP.test(here) ? here : '') || (after && !STOP.test(after) && !signed ? after : '');
-        let dd = d || cur;
-        if (!signed) { // 카드 승인 문자: 가맹점·날짜가 금액 뒤 줄에 옴
-          for (let j = li + 1; j < Math.min(lines.length, li + 4) && (!raw || !dd); j++) {
-            const nx = lines[j];
-            if (AMT.test(nx) && !NOT_TX.test(nx)) break;
-            if (NOT_TX.test(nx)) continue;
-            const nd = dateOf(nx, today);
-            if (nd && !dd) dd = nd;
-            const rest = nx.replace(/\d{1,2}[./]\d{1,2}/, '').replace(TIME, '').trim();
-            if (!raw && rest.length >= 2 && !STOP.test(rest) && !/\*/.test(rest)) { raw = rest; li = j; }
-          }
-        }
-        if (!raw && name && !/\*/.test(name)) raw = name;
-        dd = dd || fallbackDate || today;
-        const cancel = /취소/.test(line);
-        const c = classify(raw || '(이름 없음)', sign, dict, signed);
-        out.push({ date: iso(dd), amount: cancel ? -amount : amount, desc: c.desc, tag: raw ? c.tag : '미분류', memo: [c.memo, cancel ? '승인 취소' : ''].filter(Boolean).join(' · '), raw: raw || '' });
-        name = ''; lastWasTx = true;
+        const sign = am[1] ? (am[1] === '+' ? '+' : '-') : '';
+        const clean = (x) => x.replace(TIME, '').replace(/\[?web발신\]?|승인|일시불|\d+개월|할부|체크|신용|\(\d{3,4}\)|\d{1,2}[./]\d{1,2}|누적.*$|잔액.*$/gi, '').replace(/[+\-−–]?\s*\d{1,3}(?:,\d{3})+원?/g, '').replace(/\(\s*\)/g, '').trim();
+        const here = clean(line.slice(0, am.index)), after = clean(line.slice(am.index + am[0].length));
+        const same = [here, after].find((x) => x && hasWord(x) && !STOP.test(x)) || '';
+        toks.push({ k: 'amt', sign, amount, same, d, cancel: /취소/.test(line) });
         continue;
       }
-      if (TIME.test(line) && line.replace(TIME, '').replace(/[|·•\s]/g, '').length <= 6) continue; // '14:23 | 체크카드' 같은 줄
-      if (STOP.test(line)) continue;
-      if (lastWasTx && name === '' && line.length <= 2) continue;
-      name = line; // 다음 금액의 이름 후보
-      lastWasTx = false;
+      if (!hasWord(line) || LOGO.test(line) || STOP.test(line) || NOT_TX.test(line)) continue; // 달력 숫자·요일·탭·로고
+      if (TIME.test(line) && line.replace(TIME, '').replace(/[|·•\s]/g, '').length <= 6) continue; // '14:23 | 체크카드'
+      if (/^(?:[월화수목금토일]\s*){2,}$/.test(line)) continue;
+      toks.push({ k: 'txt', t: line });
     }
-    // 같은 날·같은 금액·같은 이름 중복(겹쳐 찍은 캡처) 제거
-    const seen = new Set(); // (토스처럼 날짜·부호가 있는 화면에서만 — 단순 목록은 같은 줄도 따로 씀)
+
+    // 2) 배치 판단: 날짜 머리글 바로 뒤에 금액이 오면 '금액 → 아래 이름'(새 토스 화면)
+    let vAfter = 0, vBefore = 0;
+    toks.forEach((t, i) => { // 날짜 머리글 다음이 금액이면 '금액 → 이름', 이름 → 금액이면 '이름 → 금액'
+      if (t.k !== 'date') return;
+      const n1 = toks[i + 1], n2 = toks[i + 2];
+      if (n1 && n1.k === 'amt' && !n1.same) vAfter++;
+      else if (n1 && n1.k === 'txt' && n2 && n2.k === 'amt' && !n2.same) vBefore++;
+    });
+    if (toks.some((t) => t.k === 'txt' && /\s\|\s|→/.test(t.t))) vAfter += 2;
+    const sms = !signed && lines.some((l) => /승인|web발신/i.test(l)); // 카드 문자: 가맹점이 금액 뒤
+    const after = sms || vAfter > vBefore;
+
+    // 3) 금액마다 이름·날짜 붙이기
+    const used = new Set();
+    let cur = null;
+    const out = [];
+    toks.forEach((t, i) => {
+      if (t.k === 'date') { cur = t.d; return; }
+      if (t.k !== 'amt') return;
+      let sign = t.sign;
+      // 새 토스: 부호 없는 파란 금액 = 들어온 돈 (이름이 같은 줄에 있어도) / 예전 화면: 이름 없는 금액 = 잔액
+      if (signed && !sign) { if (after || t.same) sign = '+'; else return; }
+      const near = (dir) => { // 같은 묶음(다음 금액·날짜 전)에서 이름 줄 (카드 문자는 날짜 줄 건너뜀)
+        for (let j = i + dir; j >= 0 && j < toks.length; j += dir) {
+          const x = toks[j];
+          if (x.k === 'date' && sms) continue;
+          if (x.k !== 'txt') return -1;
+          if (!used.has(j)) return j;
+        }
+        return -1;
+      };
+      let raw = t.same, memo = '';
+      let dd = t.d || cur;
+      if (!raw) {
+        const order = after ? [1, -1] : [-1, 1];
+        for (const dir of order) {
+          const j = near(dir);
+          if (j >= 0 && !/\*/.test(toks[j].t)) { used.add(j); raw = toks[j].t; break; }
+        }
+      }
+      if (!signed && !dd) { // 카드 문자: 날짜가 금액 뒤 줄에
+        for (let j = i + 1; j < Math.min(toks.length, i + 4); j++) if (toks[j].k === 'date') { dd = toks[j].d; break; }
+      }
+      const np = nameParts(raw);
+      raw = np.name; memo = np.memo;
+      dd = dd || fallbackDate || today;
+      const c = classify(raw || '(이름 없음)', sign, dict, signed);
+      out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : '미분류',
+        memo: [c.memo, memo, t.cancel ? '승인 취소' : ''].filter(Boolean).join(' · '), raw: raw || '' });
+    });
+
+    // 같은 날·같은 금액·같은 이름 중복(겹쳐 찍은 캡처) 제거 — 토스처럼 날짜·부호가 있는 화면에서만
+    const seen = new Set();
     const transactions = !signed ? out : out.filter((t) => { const k = `${t.date}|${t.amount}|${t.raw}`; if (seen.has(k)) return false; seen.add(k); return true; });
     const un = transactions.filter((t) => t.tag === '미분류').length;
     const note = transactions.length
       ? (un ? `지난 가계부에서 찾지 못했거나 분류가 갈리는 ${un}건은 미분류로 두었어요.` : '')
-      : '거래를 찾지 못했어요. 금액에 "원"이 붙은 글자를 붙여 넣었는지 확인해 주세요.';
+      : '거래를 찾지 못했어요. 금액이 든 글자를 붙여 넣었는지 확인해 주세요.';
     return { transactions, note };
   }
 

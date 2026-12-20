@@ -314,7 +314,9 @@ body.dragging .drag-overlay { display: grid; }
 .view { padding-bottom: 96px; }
 .fab.small { width: 46px; height: 46px; right: calc(max(18px, env(safe-area-inset-right)) + 5px); bottom: calc(88px + env(safe-area-inset-bottom)); background: var(--surface); color: var(--text); border: 1px solid var(--border); display: grid; place-items: center; }
 .fab[hidden] { display: none; }
-.scan-list { display: grid; gap: 10px; max-height: calc(92vh - 300px); max-height: calc(92dvh - 300px); overflow: auto; overscroll-behavior: contain; }
+.scan-list { display: grid; gap: 10px; } /* 안쪽 스크롤 없이 창 전체가 한 번에 스크롤 */
+#scan.sheet { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.sheet-foot { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--surface); padding: 10px 0 calc(18px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); border-top: 1px solid var(--border); z-index: 2; }
 .scan-list:empty { display: none; }
 #scan.sheet { width: min(780px, 100%); }
 .xl { border: 1px solid var(--xl-line); border-radius: 10px; overflow: hidden; background: var(--surface); }
@@ -342,12 +344,16 @@ body.dragging .drag-overlay { display: grid; }
 .xl-note td { font-size: 11px; color: var(--neg); padding: 2px 6px; height: auto; }
 .xl-sum { padding: 6px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--xl-line); background: var(--xl-head); }
 .un-badge { color: var(--xl-un-ink); background: var(--xl-un); padding: 0 5px; border-radius: 4px; font-weight: 600; }
-@media (max-width: 600px) { /* 폰: B~E 는 한 화면에(약 320px), F 메모는 옆으로 밀어서 */
-  .xl-grid { width: 438px; }
-  .xl-grid th:nth-child(1) { width: 26px; } .xl-grid th:nth-child(2) { width: 72px; } .xl-grid th:nth-child(3) { width: 74px; }
-  .xl-grid th:nth-child(4) { width: 82px; } .xl-grid th:nth-child(5) { width: 64px; } .xl-grid th:nth-child(6) { width: 120px; }
+.xl-grid small.memo-sm { display: none; }
+@media (max-width: 600px) { /* 폰: 옆으로 밀지 않고 한 화면에. F 메모 열은 숨기고 사유 칸 아래 작게 */
+  .xl-scroll { overflow: visible; }
+  .xl-grid { width: 100%; }
+  .xl-grid th:nth-child(6), .xl-grid td:nth-child(6) { display: none; }
+  .xl-grid th:nth-child(1) { width: 26px; } .xl-grid th:nth-child(2) { width: 70px; } .xl-grid th:nth-child(3) { width: 72px; }
+  .xl-grid th:nth-child(4) { width: auto; } .xl-grid th:nth-child(5) { width: 66px; }
   .xl-grid input, .xl-grid select { font-size: 13px; padding: 0 4px; }
   .xl-grid td small { padding: 0 4px 3px; }
+  .xl-grid small.memo-sm { display: block; color: var(--muted); }
   .xl-head td { padding: 0 4px; font-size: 12px; }
   .xl-grid .rn input { width: 15px; height: 15px; }
 }

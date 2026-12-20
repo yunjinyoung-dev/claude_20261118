@@ -515,7 +515,7 @@
               <td class="rn"><label><input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="${n + 2}행 저장"><span>${n + 2}</span></label></td>
               <td><input class="${same ? 'same' : ''}" data-k="date" inputmode="numeric" value="${esc(d)}" aria-label="기준일자"></td>
               <td><input class="num" data-k="amount" inputmode="text" value="${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}" aria-label="금액"></td>
-              <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}</td>
+              <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}</td>
               <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag)}</select></td>
               <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
             </tr>${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="5">↑ 이미 있는 내역 같아요: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — 저장하려면 체크</td></tr>` : ''}`;
