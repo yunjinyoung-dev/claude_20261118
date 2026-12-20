@@ -124,16 +124,17 @@
   function ocrFix(line) {
     return line
       .replace(/[—―ー–](?=\d)/g, '-')
-      .replace(/(\d{1,3}(?:,\d{3})+)\s*[&#윈웬뭔퀀](?=\s|$)/g, '$1원')
-      .replace(/(^|\s)([+\-−]\s*\d{1,3}(?:,\d{3})+)\s*$/, '$1$2원');
+      .replace(/(\d,)(\d{1,2}) (\d{1,2})(?=[^\d,]|$)/g, (m, a, b, c) => ((b + c).length === 3 ? a + b + c : m)) // '21,51 0원'
+      .replace(/(\d{1,3}(?:,\d{3})+)\s*[&#윈웬뭔퀀d](?=\s|$)/g, '$1원')
+      .replace(/(^|\s)([+\-−]\s*\d{1,3}(?:,\d{3})+)\s*$/, (m, a, b, i, all) => ((all.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 ? m : a + b + '원')); // 달력 합계 줄은 그대로
   }
   const realName = (x) => /[가-힣]{2}|[A-Z]{2}/.test(x); // '208 디', 'copes' 같은 로고 잡음은 이름이 아님 // '11일 금요일' (월은 위 '12월' 머리글)
   const MONTH_HEAD = /^[◀<\s]*(?:(20\d{2})년\s*)?(\d{1,2})월[▶>\s]*$/; // '12월', '2026년 12월'
-  const LOGO = /^[a-z][a-z\s.]{1,15}$/; // 'coupang', 'eats' 같은 로고 글자
+  const LOGO = /^[a-z][a-z\s._\-|:;,]{1,20}$/; // 'coupang', 'eats' 같은 로고 글자
   const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
   /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
   function nameParts(t) {
-    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s>\s/g, ' → ').trim(), memo = '';
+    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ]\s(?=\S)/g, ' → ').trim(), memo = '';
     // 앞쪽 잡음 조각 ('9 . 쿠팡이츠', 'ⓒ 쿠팡') 떼기
     name = name.replace(/^(?:(?:[^가-힣A-Za-z\s]+|[a-z]{1,3})\s+)+(?=[가-힣A-Za-z])/, '');
     const bar = name.split(/\s*\|\s*/);
@@ -168,7 +169,7 @@
       if (line.length <= 12 && (m = WEEKDAY_ONLY.exec(line)) && !/\d{1,3}(?:,\d{3})/.test(line)) {
         toks.push({ k: 'date', d: null, wd: WD.indexOf(m[1]), mo: month || today.getMonth() + 1, year }); continue;
       }
-      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line)) continue; // 달력 숫자·일별 합계 줄
+      if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) continue; // 달력 숫자·일별 합계 줄
       const d = dateOf(line, today);
       const am = amountIn(line);
       if (d && !am) { toks.push({ k: 'date', d }); continue; }

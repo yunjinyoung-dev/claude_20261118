@@ -26,7 +26,7 @@
       workerBlobURL: false,
       logger: (m) => onProg && onProg(m),
     })).then(async (w) => {
-      await w.setParameters({ preserve_interword_spaces: '1' });
+      await w.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '4' }); // 4: 한 단 글 (화면 캡처에 가장 안정적)
       return w;
     }).catch((e) => { workerP = null; throw e; });
     return workerP;
@@ -46,7 +46,8 @@
       아주 긴 캡처는 겹치게 잘라서 넘깁니다. */
   function prepare(bmp) {
     const w0 = bmp.width, h0 = bmp.height;
-    const sc = w0 < 1000 ? 1200 / w0 : w0 > 1800 ? 1500 / w0 : 1;
+    const O = Object.assign({ width: 0, contrast: 1.5, white: 215 }, window.__ocrOpt || {});
+    const sc = O.width ? O.width / w0 : w0 < 1000 ? 1200 / w0 : w0 > 1800 ? 1500 / w0 : 1;
     const w = Math.round(w0 * sc), h = Math.round(h0 * sc);
     const parts = [];
     const STEP = 3600, SPAN = 4000;
@@ -64,8 +65,8 @@
       for (let i = 0; i < d.length; i += 4) {
         let v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
         if (dark) v = 255 - v;
-        v = (v - 128) * 1.5 + 128; // 대비
-        if (v > 215) v = 255; // 옅은 회색 배경·구분선 지우기
+        v = (v - 128) * O.contrast + 128; // 대비
+        if (v > O.white) v = 255; // 옅은 회색 배경·구분선 지우기
         d[i] = d[i + 1] = d[i + 2] = v < 0 ? 0 : v > 255 ? 255 : v;
       }
       g.putImageData(im, 0, 0);

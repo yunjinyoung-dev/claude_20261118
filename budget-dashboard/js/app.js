@@ -1046,6 +1046,12 @@
     $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
     $('#paste-go').addEventListener('click', () => runPaste());
     $('#ocr-pick').addEventListener('click', () => $('#ocr-file').click());
+    $('#paste-clear').addEventListener('click', () => {
+      $('#paste-text').value = '';
+      $('#scan-status').textContent = '';
+      $('#scan-note').textContent = '';
+      $('#paste-text').focus();
+    });
     $('#ocr-file').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; runOcr(fs); });
     $('#paste-clip').addEventListener('click', async () => {
       try { $('#paste-text').value = await navigator.clipboard.readText(); runPaste(); }
