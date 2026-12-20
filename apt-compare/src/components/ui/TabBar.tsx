@@ -21,7 +21,7 @@ const I = {
 
 const TABS = [
   // 비교 화면은 홈 '자세히 비교'로 들어가므로 홈 탭에 묶는다
-  { href: "/", label: "홈", icon: I.home, match: (p: string) => p === "/" || p.startsWith("/complex") || p.startsWith("/compare") },
+  { href: "/", label: "홈", icon: I.home, match: (p: string) => p === "/" || p.startsWith("/complex") || p.startsWith("/compare") || p.startsWith("/moves") },
   { href: "/finder", label: "찾기", icon: I.finder, match: (p: string) => p.startsWith("/finder") },
   { href: "/news", label: "뉴스", icon: I.news, match: (p: string) => p.startsWith("/news") },
 ];
