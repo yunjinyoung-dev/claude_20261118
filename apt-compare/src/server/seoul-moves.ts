@@ -9,6 +9,9 @@ import { getTransactionProvider } from "@/providers/transactions";
 import type { TradeRow } from "@/providers/transactions/types";
 import { cached, evict } from "./cache";
 import { REGIONS } from "./regions";
+import householdsData from "@/data/complex-households.json";
+
+const HH = (householdsData as unknown as { items: Record<string, number> }).items;
 
 export const MOVE_PERIODS = [1, 7, 30] as const;
 export type MovePeriod = (typeof MOVE_PERIODS)[number];
@@ -118,7 +121,9 @@ export async function getSeoulMoves(
     days,
     latest,
     districts: districts.map((d) => ({ ...d, name: name(d.lawdCd) })),
-    moves: moves.sort((a, b) => a.ratio - b.ratio),
+    moves: moves
+      .map((m) => (HH[m.complexId] ? { ...m, households: HH[m.complexId] } : m))
+      .sort((a, b) => a.ratio - b.ratio),
     warnings,
     source,
   };

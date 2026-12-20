@@ -33,6 +33,8 @@ export interface Move {
   prev: { price: Manwon; date: ISODate; floor?: number };
   /** 직전 거래 대비 (0.05 = +5%) */
   ratio: number;
+  /** 단지 세대수 (모르면 없음) */
+  households?: number;
 }
 
 export interface DistrictMove {
@@ -92,9 +94,15 @@ export function computeMoves(rows: MoveInput[], from: ISODate, to: ISODate): { m
       });
     });
   }
+  return { moves, districts: summarizeDistricts(moves, counts) };
+}
+
+/** 비교된 거래를 구별로 묶어 중간값·오름/내림 건수 (counts 없으면 비교 건수를 기간 건수로) */
+export function summarizeDistricts(moves: Move[], counts?: Map<string, number>): DistrictMove[] {
   const byGu = new Map<string, Move[]>();
   for (const m of moves) (byGu.get(m.lawdCd) ?? byGu.set(m.lawdCd, []).get(m.lawdCd)!).push(m);
-  const districts: DistrictMove[] = [...counts.entries()].map(([lawdCd, count]) => {
+  const keys = counts ? [...counts.entries()] : [...byGu.entries()].map(([k, v]) => [k, v.length] as const);
+  return keys.map(([lawdCd, count]) => {
     const ms = byGu.get(lawdCd) ?? [];
     const med = median(ms.map((m) => Math.round(m.ratio * 100000)));
     return {
@@ -106,5 +114,4 @@ export function computeMoves(rows: MoveInput[], from: ISODate, to: ISODate): { m
       median: med == null ? null : med / 100000,
     };
   });
-  return { moves, districts };
 }

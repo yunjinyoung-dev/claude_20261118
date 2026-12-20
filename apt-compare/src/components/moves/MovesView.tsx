@@ -3,7 +3,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { formatManwon, formatPercent } from "@/domain/format";
-import { MOVES_FORMULA, type Move } from "@/domain/metrics/moves";
+import { PYEONG_RANGES, pyeongType } from "@/domain/finder";
+import { MOVES_FORMULA, summarizeDistricts, type Move } from "@/domain/metrics/moves";
 import type { SeoulMovesResponse } from "@/server/seoul-moves";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -16,6 +17,25 @@ const PERIODS = [
   [30, "최근 30일"],
 ] as const;
 const PAGE = 30;
+const PY_ITEMS = [["", "전체"], ...PYEONG_RANGES.map((r) => [r.key, r.label] as const)] as const;
+const HH_ITEMS = [
+  ["", "전체"],
+  ["300", "300세대↑"],
+  ["500", "500세대↑"],
+  ["1000", "1,000세대↑"],
+  ["2000", "2,000세대↑"],
+] as const;
+
+/** 평형(공급 기준)·세대수 조건 */
+function matches(m: Move, py: string, hh: number) {
+  if (py) {
+    const r = PYEONG_RANGES.find((x) => x.key === py);
+    const p = pyeongType(m.exclusiveArea);
+    if (r && (p < r.min || (r.max != null && p >= r.max))) return false;
+  }
+  if (hh && (m.households == null || m.households < hh)) return false;
+  return true;
+}
 
 const dot = (iso: string) => iso.slice(2).replaceAll("-", ".");
 const signed = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${formatPercent(Math.abs(r))}`;
@@ -29,6 +49,9 @@ export function MovesView() {
   const days = ([1, 7, 30] as const).find((d) => String(d) === params.get("days")) ?? 1;
   const sort: Sort = params.get("sort") === "up" ? "up" : "down";
   const gu = params.get("gu");
+  const py = PYEONG_RANGES.some((r) => r.key === params.get("py")) ? params.get("py")! : "";
+  const hh = HH_ITEMS.some(([k]) => k && k === params.get("hh")) ? Number(params.get("hh")) : 0;
+  const filtered = py !== "" || hh > 0;
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error"; message: string } | { kind: "ok"; data: SeoulMovesResponse }>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const [shown, setShown] = useState(PAGE);
@@ -61,17 +84,21 @@ export function MovesView() {
   }, [days, retry]);
 
   const data = state.kind === "ok" ? state.data : null;
+  const moves = useMemo(() => (data ? (filtered ? data.moves.filter((m) => matches(m, py, hh)) : data.moves) : []), [data, filtered, py, hh]);
   const districts = useMemo(() => {
     if (!data) return [];
-    const withData = data.districts.filter((d) => d.median != null).sort((a, b) => (sort === "down" ? a.median! - b.median! : b.median! - a.median!));
-    return withData;
-  }, [data, sort]);
+    const name = (cd: string) => data.districts.find((d) => d.lawdCd === cd)?.name ?? cd;
+    return summarizeDistricts(moves)
+      .filter((d) => d.median != null)
+      .map((d) => ({ ...d, name: name(d.lawdCd) }))
+      .sort((a, b) => (sort === "down" ? a.median! - b.median! : b.median! - a.median!));
+  }, [data, moves, sort]);
   const list: Move[] = useMemo(() => {
-    if (!data) return [];
-    const ms = gu ? data.moves.filter((m) => m.lawdCd === gu) : data.moves;
+    const ms = gu ? moves.filter((m) => m.lawdCd === gu) : moves;
     return sort === "down" ? ms : [...ms].reverse();
-  }, [data, gu, sort]);
+  }, [moves, gu, sort]);
   const compared = data?.moves.length ?? 0;
+  const filterText = [py && PYEONG_RANGES.find((r) => r.key === py)?.label, hh && `${hh.toLocaleString()}세대 이상`].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
   const guName = gu ? data?.districts.find((d) => d.lawdCd === gu)?.name : null;
 
@@ -90,6 +117,10 @@ export function MovesView() {
       <div className="flex flex-wrap items-center gap-2">
         <Segmented value={String(days)} items={PERIODS.map(([d, l]) => [String(d), l])} onChange={(v) => set({ days: v === "1" ? null : v, gu: null })} label="기간" />
         <Segmented value={sort} items={[["down", "하락순"], ["up", "상승순"]]} onChange={(v) => set({ sort: v === "down" ? null : v })} label="정렬" />
+      </div>
+      <div className="-mt-2 space-y-2">
+        <ChipRow label="평형" items={PY_ITEMS} value={py} onChange={(v) => set({ py: v || null, gu: null })} />
+        <ChipRow label="단지" items={HH_ITEMS} value={hh ? String(hh) : ""} onChange={(v) => set({ hh: v || null, gu: null })} />
       </div>
 
       {state.kind === "loading" && (
@@ -119,14 +150,16 @@ export function MovesView() {
 
           {/* 구별 */}
           <section aria-labelledby="gu-title" className="space-y-2">
-            <div className="flex items-baseline justify-between">
-              <h2 id="gu-title" className="text-lg font-bold">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="gu-title" className="shrink-0 text-lg font-bold">
                 구별 {sort === "down" ? "하락순" : "상승순"}
               </h2>
-              <span className="text-xs text-slate-400">변동률 중간값 · 흐린 줄은 3건 미만</span>
+              <span className="truncate text-right text-xs text-slate-400">{filterText || "변동률 중간값 · 흐린 줄은 3건 미만"}</span>
             </div>
             {districts.length === 0 ? (
-              <p className="rounded-2xl bg-white p-4 text-sm text-slate-500">비교할 수 있는 거래가 없어요.</p>
+              <p className="rounded-2xl bg-white p-4 text-sm text-slate-500">
+                {filtered ? "이 조건에 맞는 거래가 없어요. 평형·단지 조건을 넓히거나 기간을 늘려 보세요." : "비교할 수 있는 거래가 없어요."}
+              </p>
             ) : (
               <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">
                 {districts.map((d, i) => {
@@ -201,7 +234,8 @@ function MoveRow({ m, gu }: { m: Move; gu: string }) {
         <div className="min-w-0">
           <p className="truncate font-semibold">{m.aptNm}</p>
           <p className="truncate text-xs text-slate-500">
-            {gu} {m.umdNm} · 전용 {Math.round(m.exclusiveArea)}㎡{m.floor != null ? ` · ${m.floor}층` : ""} · {dot(m.date)}
+            {gu} {m.umdNm} · {Math.round(m.exclusiveArea)}㎡({pyeongType(m.exclusiveArea)}평){m.floor != null ? ` · ${m.floor}층` : ""} · {dot(m.date)}
+            {m.households ? ` · ${m.households.toLocaleString()}세대` : ""}
           </p>
           <p className="truncate text-[11px] text-slate-400">
             직전 {formatManwon(m.prev.price)} ({dot(m.prev.date)}
@@ -217,6 +251,27 @@ function MoveRow({ m, gu }: { m: Move; gu: string }) {
         </div>
       </Link>
     </li>
+  );
+}
+
+function ChipRow({ label, items, value, onChange }: { label: string; items: readonly (readonly [string, string])[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-7 shrink-0 text-xs font-medium text-slate-500">{label}</span>
+      <div role="radiogroup" aria-label={label} className="-mr-4 flex scroll-px-4 gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none]">
+        {items.map(([k, l]) => (
+          <button
+            key={k}
+            role="radio"
+            aria-checked={value === k}
+            onClick={() => onChange(k)}
+            className={`shrink-0 rounded-full px-3 py-1 text-xs whitespace-nowrap ${value === k ? "bg-blue-600 font-semibold text-white" : "bg-white text-slate-600 hover:text-slate-900"}`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 

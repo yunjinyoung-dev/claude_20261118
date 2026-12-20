@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeMoves, type MoveInput } from "./moves";
+import { computeMoves, type MoveInput, summarizeDistricts } from "./moves";
 
 const r = (p: Partial<MoveInput>): MoveInput => ({
   complexId: "a",
@@ -57,5 +57,17 @@ describe("computeMoves", () => {
       "2026-12-19",
     );
     expect(moves.map((m) => m.prev.date)).toEqual(["2026-12-10", "2026-12-10"]);
+  });
+});
+
+describe("summarizeDistricts", () => {
+  it("걸러진 거래만으로 구별 중간값·건수를 다시 계산", () => {
+    const m = (lawdCd: string, ratio: number) =>
+      ({ complexId: "x", aptNm: "a", umdNm: "u", lawdCd, areaKey: 84, exclusiveArea: 84, price: 1, date: "2026-12-01", prev: { price: 1, date: "2026-11-01" }, ratio }) as const;
+    const ds = summarizeDistricts([m("11680", 0.1), m("11680", -0.02), m("11680", 0.04), m("11110", -0.05)]);
+    const gn = ds.find((d) => d.lawdCd === "11680")!;
+    expect(gn).toMatchObject({ count: 3, compared: 3, up: 2, down: 1 });
+    expect(gn.median).toBeCloseTo(0.04);
+    expect(ds.find((d) => d.lawdCd === "11110")!.median).toBeCloseTo(-0.05);
   });
 });
