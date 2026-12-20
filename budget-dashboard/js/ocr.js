@@ -1,6 +1,6 @@
 /* 캡처 사진 → 글자 (무료, 폰 안에서 처리)
    Tesseract.js 를 이 사이트에서 직접 내려받아 브라우저 안에서 돌립니다. 사진은 서버로 가지 않아요.
-   처음 한 번은 약 6~8MB(인식 엔진 + 한글·영문 학습 데이터)를 받고, 그다음부터는 기기에 저장된 것을 씁니다. */
+   처음 한 번은 약 5MB(인식 엔진 + 한글 학습 데이터)를 받고, 그다음부터는 기기에 저장된 것을 씁니다. */
 (function () {
   'use strict';
   const BASE = new URL('vendor/tess/', document.baseURI).href;
@@ -18,7 +18,7 @@
     return libP;
   }
   function worker() {
-    if (!workerP) workerP = loadLib().then(() => window.Tesseract.createWorker(['kor', 'eng'], 1, {
+    if (!workerP) workerP = loadLib().then(() => window.Tesseract.createWorker(['kor'], 1, {
       workerPath: BASE + 'worker.min.js',
       corePath: BASE,
       langPath: BASE + 'lang',
@@ -76,6 +76,56 @@
     return parts;
   }
 
+  let quiet = false;
+  /**
+   * 한 장 읽기. 토스처럼 왼쪽에 로고가 있는 화면은 로고가 같은 줄의 금액 인식을 망치므로,
+   * 글자 칸이 시작하는 x(가장 흔한 줄 시작점)를 찾아 로고가 섞인 줄만 그 오른쪽을 잘라 다시 읽습니다.
+   */
+  async function readCanvas(w, c) {
+    await w.setParameters({ tessedit_pageseg_mode: '4' });
+    const r = await w.recognize(c, {}, { blocks: true, text: true });
+    const lines = [];
+    for (const b of r.data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) lines.push(l);
+    if (!lines.length) return r.data.text || '';
+    // 글자 칸 시작점: 확신도 높은 줄들의 시작 x 중 가장 흔한 값
+    const W = c.width, cnt = new Map();
+    for (const l of lines) if (l.confidence >= 80) { const k = Math.round(l.bbox.x0 / 8); cnt.set(k, (cnt.get(k) || 0) + 1); }
+    let edge = 0, best = 0;
+    for (const [k, n] of cnt) if (n > best || (n === best && k * 8 < edge)) { best = n; edge = k * 8; }
+    const useEdge = best >= 3 && edge > W * 0.08 && edge < W * 0.4;
+    const out = [];
+    quiet = true;
+    try {
+      for (const l of lines) {
+        let t = l.text.replace(/\n$/, '');
+        const ws = l.words || [];
+        const inGutter = ws.some((x) => x.bbox.x1 < edge - 2);
+        const inText = ws.some((x) => x.bbox.x0 >= edge - 6);
+        if (useEdge && inGutter && inText && l.confidence < 90) {
+          const x0 = Math.max(0, edge - 6), y0 = Math.max(0, l.bbox.y0 - 6);
+          const cw = Math.min(W, l.bbox.x1 + 10) - x0, ch = Math.min(c.height, l.bbox.y1 + 6) - y0;
+          if (cw > 10 && ch > 6) {
+            const cc = document.createElement('canvas');
+            const pad = 12;
+            cc.width = cw + pad * 2; cc.height = ch + pad * 2;
+            const g = cc.getContext('2d');
+            g.fillStyle = '#fff'; g.fillRect(0, 0, cc.width, cc.height);
+            g.drawImage(c, x0, y0, cw, ch, pad, pad, cw, ch);
+            await w.setParameters({ tessedit_pageseg_mode: '7' }); // 한 줄
+            const r2 = await w.recognize(cc);
+            const t2 = (r2.data.text || '').trim();
+            if (t2 && r2.data.confidence >= l.confidence) t = t2;
+          }
+        }
+        out.push(t);
+      }
+    } finally {
+      quiet = false;
+      await w.setParameters({ tessedit_pageseg_mode: '4' });
+    }
+    return out.join('\n');
+  }
+
   /**
    * 사진들을 읽어 글자로 돌려줍니다.
    * @param {File[]} files
@@ -86,6 +136,7 @@
     say('글자 인식 준비 중… (처음 한 번은 몇 MB 받아요)', 0);
     let cur = 0, total = files.length;
     onProg = (m) => {
+      if (quiet) return;
       if (m.status === 'recognizing text') say(`${total > 1 ? `${cur + 1}/${total}장 ` : ''}글자 읽는 중…`, (cur + m.progress) / total);
       else if (/loading|initializ/.test(m.status) && cur === 0) say('글자 인식 준비 중… (처음 한 번은 몇 MB 받아요)', 0);
     };
@@ -94,8 +145,7 @@
     for (; cur < files.length; cur++) {
       const bmp = await loadBitmap(files[cur]);
       for (const c of prepare(bmp)) {
-        const r = await w.recognize(c);
-        texts.push(r.data.text);
+        texts.push(await readCanvas(w, c));
       }
       if (bmp.close) bmp.close();
     }

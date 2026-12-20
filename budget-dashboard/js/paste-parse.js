@@ -74,6 +74,19 @@
     // 많이 쓴 사유는 60% 이상, 한두 번 쓴 사유는 업종 낱말과 어긋나지 않을 때만
     const sure = (e) => e && e.share >= 0.6 && (e.n >= 3 || (e.share === 1 && !EAT.test(raw)));
     let e = dict.by.get(k) || dict.by.get(norm(clean));
+    if (!e) { // 사진 인식이 한 글자 틀린 경우 ('그당이츠' → 쿠팡이츠): 같은 길이, 한 글자만 다른 자주 쓴 사유
+      const kc = norm(clean);
+      if (kc.length >= 3) {
+        let best = null;
+        for (const [kk, ee] of dict.by) {
+          if (kk.length !== kc.length || ee.n < 3) continue;
+          let diff = 0;
+          for (let i = 0; i < kk.length && diff < 2; i++) if (kk[i] !== kc[i]) diff++;
+          if (diff === 1 && (!best || ee.n > best.n)) best = ee;
+        }
+        if (best) e = best;
+      }
+    }
     let desc = e ? e.desc : clean;
     if (!e && k.length >= 2) {
       // 한국어 합성어는 뒤쪽이 중심말(김포편의점→편의점, 엄마택시→택시): 끝 → 앞 → 가운데(3자 이상) 순
@@ -175,6 +188,7 @@
       if (d && !am) { toks.push({ k: 'date', d }); continue; }
       if (am) {
         if (NOT_TX.test(line) && !am[1]) continue; // 잔액·누적
+        if (signed && !/원/.test(am[0])) continue; // 토스 화면 금액은 늘 '원'으로 끝남 → '이 50' 같은 로고 잡음 제외
         const amount = +am[2].replace(/,/g, '');
         if (!amount) continue;
         const sign = am[1] ? (am[1] === '+' ? '+' : '-') : '';
@@ -221,29 +235,32 @@
     // 3) 금액마다 이름·날짜 붙이기
     const used = new Set();
     let cur = null;
+    const firstDate = toks.findIndex((x) => x.k === 'date') < 0 ? -1 : toks.findIndex((x) => x.k === 'date');
     const out = [];
     toks.forEach((t, i) => {
       if (t.k === 'date') { cur = t.d; return; }
       if (t.k !== 'amt') return;
+      if (signed && firstDate > i && !t.d) return; // 첫 날짜 머리글 위(탭·달력 합계)는 거래가 아님
       let sign = t.sign;
       // 새 토스: 부호 없는 파란 금액 = 들어온 돈 (이름이 같은 줄에 있어도) / 예전 화면: 이름 없는 금액 = 잔액
       if (signed && !sign) { if (after || t.same) sign = '+'; else return; }
-      const near = (dir) => { // 같은 묶음(다음 금액·날짜 전)에서 이름 줄 (카드 문자는 날짜 줄 건너뜀)
-        for (let j = i + dir; j >= 0 && j < toks.length; j += dir) {
-          const x = toks[j];
-          if (x.k === 'date' && sms) continue;
-          if (x.k !== 'txt') return -1;
-          if (!used.has(j)) return j;
-        }
-        return -1;
-      };
       let raw = t.same, memo = '';
       let dd = t.d || cur;
       if (!raw) {
         const order = after ? [1, -1] : [-1, 1];
+        const score = (x) => (/\s\|\s|\||→/.test(x) ? 20 : 0) + (x.match(/[가-힣]/g) || []).length + (realName(x) ? 5 : 0);
         for (const dir of order) {
-          const j = near(dir);
-          if (j >= 0 && !/\*/.test(toks[j].t)) { used.add(j); raw = toks[j].t; break; }
+          // 같은 묶음의 이름 후보(최대 3줄) 중 가장 이름다운 줄 ('쿠팡이츠 | 카드' > 로고 잡음 '빼 _')
+          let bestJ = -1;
+          for (let j = i + dir, n = 0; j >= 0 && j < toks.length && n < 3; j += dir) {
+            const x = toks[j];
+            if (x.k === 'date' && sms) continue;
+            if (x.k !== 'txt') break;
+            n++;
+            if (used.has(j) || /\*/.test(x.t)) continue;
+            if (bestJ < 0 || score(x.t) > score(toks[bestJ].t)) bestJ = j;
+          }
+          if (bestJ >= 0) { used.add(bestJ); raw = toks[bestJ].t; break; }
         }
       }
       if (!signed && !dd) { // 카드 문자: 날짜가 금액 뒤 줄에
