@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>우리집 가계부 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=202612201338">
+  <link rel="stylesheet" href="css/style.css?v=202612201344">
 </head>
 <body>
   <header class="top">
@@ -250,9 +250,11 @@
         </div>
       </div>
       <label class="field wide">메모<input name="memo" placeholder="선택"></label>
+      <p id="entry-xl" class="entry-xl" hidden></p>
       <p id="entry-msg" class="status" aria-live="polite"></p>
       <div class="btn-row">
         <button id="entry-delete" type="button" class="btn danger" hidden>삭제</button>
+        <button id="entry-revert" type="button" class="btn" hidden>원래대로</button>
         <span class="grow"></span>
         <button id="entry-more" type="button" class="btn">저장 후 계속</button>
         <button type="submit" class="btn primary">저장</button>
@@ -263,12 +265,12 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
 
-  <script src="js/xlsx.js?v=202612201338"></script>
-  <script src="js/parse.js?v=202612201338"></script>
-  <script src="js/charts.js?v=202612201338"></script>
-  <script src="js/original-export.js?v=202612201338"></script>
-  <script src="js/ocr.js?v=202612201338"></script>
-  <script src="js/paste-parse.js?v=202612201338"></script>
-  <script src="js/app.js?v=202612201338"></script>
+  <script src="js/xlsx.js?v=202612201344"></script>
+  <script src="js/parse.js?v=202612201344"></script>
+  <script src="js/charts.js?v=202612201344"></script>
+  <script src="js/original-export.js?v=202612201344"></script>
+  <script src="js/ocr.js?v=202612201344"></script>
+  <script src="js/paste-parse.js?v=202612201344"></script>
+  <script src="js/app.js?v=202612201344"></script>
 </body>
 </html>

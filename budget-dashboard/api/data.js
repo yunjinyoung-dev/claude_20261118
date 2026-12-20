@@ -1,7 +1,9 @@
 // 가계부 데이터 저장소 (Vercel Blob, 비공개)
 // GET  /api/data  → 저장된 데이터(JSON). If-None-Match 로 바뀌지 않았으면 304
 // PUT  /api/data  → 앱에서 엑셀을 읽어 만든 JSON 을 저장 (모든 기기가 같은 데이터를 봄)
-// POST /api/data  → 웹에서 입력한 거래 추가·수정·삭제 {op:'add'|'update'|'delete'|'addMany', tx|id|txs}
+// POST /api/data  → 웹에서 입력한 거래 추가·수정·삭제 {op:'add'|'update'|'delete'|'addMany'|'revert', tx|id|txs}
+//                   엑셀에서 온 줄도 고치거나 지울 수 있음: 원래 값은 data.xlEdits[id].orig 에 남겨
+//                   원본 엑셀로 내보낼 때 그 칸만 바꾸고, 엑셀을 다시 올려도 고친 내용을 유지함
 //                   서버의 최신본에 적용하므로 아이폰·아이패드에서 동시에 입력해도 서로 덮어쓰지 않음
 // GET/PUT /api/data?original=1 → 마지막으로 올린 원본 엑셀(xlsx) 그대로. 내보낼 때 이 파일에 웹 입력분을 끼워 넣음
 // 접근 제한은 Vercel 배포 보호(Vercel 로그인)로 합니다. BUDGET_PASSCODE 가 설정돼 있으면 x-passcode 헤더도 확인합니다.
@@ -41,6 +43,7 @@ function cleanTx(t) {
     updatedAt: new Date().toISOString(),
   };
 }
+const sameRow = (a, b) => a.date === b.date && a.amt === b.amt && (a.desc || '') === (b.desc || '') && (a.cat || '') === (b.cat || '') && (a.memo || '') === (b.memo || '');
 async function readCurrent() {
   const r = await get(PATH, { access: 'private', useCache: false });
   if (!r) return { data: null, etag: null };
@@ -115,12 +118,39 @@ export default async function handler(req, res) {
         const i = data.tx.findIndex((x) => x.id === tx.id);
         if (body.op === 'update') {
           if (i < 0) return res.status(404).json({ error: 'not found' });
-          if (data.tx[i].src !== 'web') return res.status(403).json({ error: 'excel row' });
+          const o = data.tx[i];
+          if (o.src !== 'web') { // 엑셀 줄 수정
+            const ed = (data.xlEdits ||= {});
+            const orig = ed[o.id] ? ed[o.id].orig : { ...o };
+            delete orig.edited;
+            tx = { ...tx, id: o.id, sheet: o.sheet, order: o.order, src: undefined, createdAt: undefined, edited: true };
+            delete tx.src; delete tx.createdAt; delete tx.raw;
+            if (sameRow(tx, orig)) { delete ed[o.id]; tx = orig; } // 원래대로 돌아옴
+            else ed[o.id] = { orig, now: { ...tx }, at: tx.updatedAt };
+          }
           data.tx[i] = tx;
         } else if (i < 0) data.tx.push(tx);
       } else if (body.op === 'delete') {
-        const i = data.tx.findIndex((x) => x.id === body.id && x.src === 'web');
-        if (i >= 0) data.tx.splice(i, 1);
+        const i = data.tx.findIndex((x) => x.id === body.id);
+        if (i >= 0) {
+          const o = data.tx[i];
+          if (o.src !== 'web') {
+            const ed = (data.xlEdits ||= {});
+            const orig = ed[o.id] ? ed[o.id].orig : { ...o };
+            delete orig.edited;
+            ed[o.id] = { orig, now: null, at: new Date().toISOString() };
+          }
+          data.tx.splice(i, 1);
+        }
+      } else if (body.op === 'revert') { // 엑셀 줄을 원래 값으로
+        const ed = data.xlEdits || {};
+        const e = ed[body.id];
+        if (!e) return res.status(404).json({ error: 'not found' });
+        const i = data.tx.findIndex((x) => x.id === body.id);
+        if (i >= 0) data.tx[i] = e.orig; else data.tx.push(e.orig);
+        data.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0)));
+        delete ed[body.id];
+        tx = e.orig;
       } else return res.status(400).json({ error: 'op' });
       data.meta.savedAt = new Date().toISOString();
       const out = await put(PATH, JSON.stringify(data), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });

@@ -400,3 +400,8 @@ td.vf-bad, .vf-chip.vf-bad { color: #e53e3e; }
 .seen.on { color: #1f9d55; border-color: #1f9d55; }
 .xl-grid tr.xl-photo td.rn { text-align: center; }
 .xl-grid tr.seen-row .vf-img { opacity: .75; }
+
+/* 엑셀 내역 수정 */
+.edit-badge { font-size: 10px; padding: 0 5px; border-radius: 4px; background: #d69e2e; color: #fff; vertical-align: 1px; }
+.entry-xl { font-size: 12px; color: var(--muted); background: var(--xl-head); border-radius: 8px; padding: 8px 10px; margin: 4px 0 0; line-height: 1.5; }
+.entry-xl b { color: var(--text); }

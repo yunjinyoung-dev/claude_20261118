@@ -105,6 +105,52 @@
     return { xml: out, lastRow: r };
   }
 
+  /**
+   * 웹에서 고치거나 지운 엑셀 줄을 그 칸에 반영
+   * eds: [{ r, orig, now|null }] (now 가 null 이면 삭제 → B~F 값만 비우고 서식은 둠)
+   * 기준일자 칸이 비어 위 줄 날짜를 이어 쓰던 다음 줄은, 날짜가 바뀌거나 지워지면 원래 날짜를 직접 적어 줌
+   */
+  function editSheet(sheetXml, eds, sst) {
+    const { rows, sd } = parseRows(sheetXml);
+    if (!sd) throw new Error('시트 형식을 읽을 수 없어요');
+    const byR = new Map(rows.map((row) => [row.r, row]));
+    const L = (col) => String.fromCharCode(64 + col);
+    const styleOf = (row, col) => { const c = row.cells.find((x) => x.col === col); const st = c && attr(c.attrs, 's'); return st !== null && st !== undefined ? ` s="${st}"` : ''; };
+    const setCell = (row, col, v) => { // v: null(비움) | number | string
+      const st = styleOf(row, col);
+      const xml = v === null || v === '' ? `<c r="${L(col)}${row.r}"${st}/>`
+        : typeof v === 'number' ? `<c r="${L(col)}${row.r}"${st}><v>${v}</v></c>`
+          : `<c r="${L(col)}${row.r}"${st} t="s"><v>${sst.idx(v)}</v></c>`;
+      row.cells = row.cells.filter((c) => c.col !== col).concat({ col, xml, inner: v === null || v === '' ? '' : '<v></v>', attrs: ` r="${L(col)}${row.r}"${st}` }).sort((a, b) => a.col - b.col);
+    };
+    const has = (row, col) => !!row && row.cells.some((c) => c.col === col && hasValue(c.inner));
+    let upd = 0, del = 0, miss = 0;
+    for (const e of eds.slice().sort((a, b) => a.r - b.r)) {
+      const row = byR.get(e.r);
+      if (!row || !has(row, 3)) { miss++; continue; }
+      const o = e.orig, n = e.now;
+      const ymd = (d) => +d.replace(/-/g, '');
+      if (!n || n.date !== o.date) { // 다음 내역 줄이 이 줄 날짜를 이어 쓰고 있었으면 날짜를 직접 적어 둠
+        const next = rows.filter((x) => x.r > e.r && has(x, 3)).sort((a, b) => a.r - b.r)[0];
+        if (next && !has(next, 2)) setCell(next, 2, ymd(o.date));
+      }
+      if (!n) { for (let col = 2; col <= 6; col++) if (row.cells.some((c) => c.col === col)) setCell(row, col, null); del++; continue; }
+      if (n.date !== o.date) setCell(row, 2, ymd(n.date));
+      if (n.amt !== o.amt) setCell(row, 3, Math.round(n.amt));
+      if ((n.desc || '') !== (o.desc || '')) setCell(row, 4, n.desc || null);
+      if ((n.cat || '') !== (o.cat || '')) setCell(row, 5, n.tag || (n.cat && n.cat !== '일반' ? n.cat : null));
+      if ((n.memo || '') !== (o.memo || '')) {
+        let m = n.memo || '';
+        if (o.cat === '일반' && o.tag && o.tag !== '?' && (n.cat || '') === (o.cat || '')) m = m === o.tag ? '' : m.startsWith(o.tag + ' · ') ? m.slice(o.tag.length + 3) : m; // 참고 칸 내용은 그대로 둠
+        setCell(row, 6, m || null);
+      }
+      upd++;
+    }
+    rows.sort((a, b) => a.r - b.r);
+    const out = sheetXml.slice(0, sd.index) + '<sheetData>' + rows.map(rowXml).join('') + '</sheetData>' + sheetXml.slice(sd.index + sd[0].length);
+    return { xml: out, upd, del, miss };
+  }
+
   /** 가장 최근 월 시트를 복사해 빈 월 시트 만들기: 내역(B~F, 2행부터)과 수식의 캐시 값은 지움 */
   function blankFrom(templateXml) {
     const { rows, sd } = parseRows(templateXml);
@@ -123,7 +169,7 @@
    * buf: 원본 xlsx (ArrayBuffer), list: 넣을 거래 [{date, amt, desc, tag, cat, memo, order}]
    * 반환: { blob, sheets: [{name, count, created}] }
    */
-  async function build(buf, list) {
+  async function build(buf, list, edits) {
     const z = X.unzip(buf);
     const names = z.names();
     const files = new Map();
@@ -152,6 +198,29 @@
     });
     const monthSheets = sheets.filter((s) => MONTH_RE.test(s.name) && s.path && files.has(s.path));
     const findSheet = (ym) => monthSheets.find((s) => { const m = MONTH_RE.exec(s.name); return m[2] ? m[1] <= ym && ym <= m[2] : m[1] === ym; });
+
+    // 엑셀 줄 수정: 그 시트 범위를 벗어난 날짜로 옮긴 줄은 원래 줄을 지우고 새 달 시트 끝에 이어 적음
+    list = list.slice();
+    const bySheet = new Map();
+    const edited = { upd: 0, del: 0, miss: 0 };
+    const inSheet = (name, date) => { const m = MONTH_RE.exec(name); const ym = date.slice(0, 4) + date.slice(5, 7); return !!m && (m[2] ? m[1] <= ym && ym <= m[2] : m[1] === ym); };
+    for (const [id, e] of Object.entries(edits || {})) {
+      const m = /^(.*)#(\d+)$/.exec(id);
+      if (!m) continue;
+      let now = e.now;
+      if (now && !inSheet(m[1], now.date)) { list.push({ ...now, order: 1e15 }); now = null; edited.upd++; edited.del--; } // 지우기로 세지만 옮긴 것이므로 수정으로
+      if (!bySheet.has(m[1])) bySheet.set(m[1], []);
+      bySheet.get(m[1]).push({ r: +m[2], orig: e.orig, now });
+    }
+    const touched = [];
+    for (const [name, eds] of bySheet) {
+      const sh = monthSheets.find((x) => x.name === name);
+      if (!sh) { edited.miss += eds.length; continue; }
+      const res = editSheet(text(sh.path), eds, sst);
+      files.set(sh.path, new TextEncoder().encode(res.xml));
+      edited.upd += res.upd; edited.del += res.del; edited.miss += res.miss;
+      touched.push(name);
+    }
 
     const groups = new Map();
     for (const t of list) { const ym = t.date.slice(0, 4) + t.date.slice(5, 7); if (!groups.has(ym)) groups.set(ym, []); groups.get(ym).push(t); }
@@ -196,7 +265,7 @@
     }
 
     // 바뀐 시트와, 그 시트를 참조하는 시트(결산 등)는 수식의 저장된 값을 지워 열 때 새로 계산되게 함
-    const changed = Object.keys(filterRows);
+    const changed = [...new Set(Object.keys(filterRows).concat(touched))];
     const refRe = new RegExp('<f\\b[^>]*>[^<]*(?:' + changed.map((n) => `'?${n.replace(/[~]/g, '\\$&')}'?!`).join('|') + ')');
     for (const s of sheets.concat(monthSheets)) {
       if (!s.path || !files.has(s.path)) continue;
@@ -221,7 +290,7 @@
     files.set(sstName, enc.encode(sst.xml()));
     const order = ['[Content_Types].xml', ...[...files.keys()].filter((n) => n !== '[Content_Types].xml')];
     const blob = await X.zip(order.map((n) => ({ name: n, data: files.get(n) })));
-    return { blob, sheets: report };
+    return { blob, sheets: report, edited: bySheet.size ? edited : null };
   }
 
   global.OriginalExport = { build };

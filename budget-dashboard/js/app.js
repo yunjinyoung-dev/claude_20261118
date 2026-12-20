@@ -174,7 +174,9 @@
       await pull(true); // 다른 기기에서 웹으로 입력한 최신 내역까지 받아 와서 합침
       const web = data ? data.tx.filter((t) => t.src === 'web') : [];
       const merged = mergeWeb(res.tx, web);
+      const xe = reapplyXlEdits(res.tx, (data && data.xlEdits) || {});
       const next = {
+        xlEdits: xe.edits,
         tx: res.tx.concat(merged.keep).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0))),
         meta: { file: file.name, at: new Date().toISOString(), used: res.sheetsUsed, skipped: res.sheetsSkipped, warnings: res.warnings,
           settings: { target: pref.target, trackers: pref.trackers } },
@@ -191,7 +193,8 @@
       savePref();
       status.textContent = '';
       boot();
-      toast(`엑셀 ${res.tx.length.toLocaleString()}건 반영` + (web.length ? ` · 웹 입력 ${merged.keep.length}건 유지${merged.matched ? `, 엑셀에 옮긴 ${merged.matched}건 정리` : ''}` : '') + ' — 모든 기기에 반영됩니다');
+      toast(`엑셀 ${res.tx.length.toLocaleString()}건 반영` + (web.length ? ` · 웹 입력 ${merged.keep.length}건 유지${merged.matched ? `, 엑셀에 옮긴 ${merged.matched}건 정리` : ''}` : '')
+        + (xe.kept || xe.done || xe.excel ? ` · 엑셀 내역 수정 ${xe.kept}건 유지${xe.done ? `, 엑셀에 반영된 ${xe.done}건 정리` : ''}${xe.excel ? `, 엑셀에서 따로 고친 ${xe.excel}건은 엑셀 값` : ''}` : '') + ' — 모든 기기에 반영됩니다');
     } catch (e) {
       console.error(e);
       status.textContent = '불러오기 실패: ' + e.message;
@@ -231,8 +234,19 @@
     editing = t ? t.id : null;
     const f = $('#entry-form');
     f.reset();
-    $('#entry-title').textContent = t ? '내역 수정' : '내역 추가';
+    const xl = t && t.src !== 'web';
+    const ed = xl && data.xlEdits && data.xlEdits[t.id];
+    $('#entry-title').textContent = t ? (xl ? '엑셀 내역 수정' : '내역 수정') : '내역 추가';
     $('#entry-delete').hidden = !t;
+    $('#entry-revert').hidden = !ed;
+    const xi = $('#entry-xl');
+    xi.hidden = !xl;
+    if (xl) {
+      const [sh, row] = t.id.split(/#(?=\d+$)/);
+      const o = ed && ed.orig;
+      xi.innerHTML = `엑셀 <b>${esc(sh)}</b> 시트 <b>${esc(row)}행</b>에서 온 내역이에요. 고치면 모든 기기에 바로 반영되고, <b>원본 엑셀 받기</b>에서 그 칸이 고친 값으로 바뀌어요. 엑셀을 다시 올려도 고친 내용은 유지돼요(엑셀에서 그 줄을 따로 고쳤다면 엑셀 쪽이 우선).`
+        + (o ? `<br>원래 값: ${esc(o.date.replace(/-/g, ''))} · ${won(o.amt)} · ${esc(o.desc || '(사유 없음)')} · ${esc(o.cat)}${o.memo ? ' · ' + esc(o.memo) : ''}` : '');
+    }
     $('#entry-more').hidden = !!t;
     f.date.value = t ? t.date : (entryLastDate || isoToday());
     f.amount.value = t ? t.amt : '';
@@ -295,7 +309,8 @@
       .catch(() => { throw new Error('서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.'); });
     if (!r.ok) throw new Error('저장 실패 (HTTP ' + r.status + ')');
     const res = await r.json();
-    const stale = res.prevEtag && etag && res.prevEtag !== etag; // 다른 기기에서 바뀐 게 있었음
+    const xlRow = op === 'revert' || ((op === 'update' || op === 'delete') && (data.tx.find((x) => x.id === (payload.id || (payload.tx && payload.tx.id))) || {}).src !== 'web');
+    const stale = xlRow || (res.prevEtag && etag && res.prevEtag !== etag); // 다른 기기에서 바뀐 게 있었음 · 엑셀 줄 수정 기록(xlEdits)도 받아 옴
     if (op === 'delete') data.tx = data.tx.filter((x) => x.id !== payload.id);
     else {
       for (const t of res.txs || [res.tx]) {
@@ -312,6 +327,33 @@
     boot();
     if (pref.tab === 'month' && keepMonth && keepMonth !== pref.month && S.byMonth.has(keepMonth)) { pref.month = keepMonth; savePref(); renderMonth(); }
     return res.txs || res.tx;
+  }
+
+  /**
+   * 엑셀을 새로 올릴 때: 웹에서 고치거나 지운 엑셀 줄을 새 엑셀에 다시 적용
+   * - 새 엑셀의 그 줄이 원래 값 그대로면 → 고친 값(또는 삭제)을 다시 적용 (줄이 밀렸으면 같은 시트에서 원래 값으로 찾음)
+   * - 이미 고친 값과 같으면(엑셀에 옮겨 적음) → 기록 정리
+   * - 엑셀에서 따로 바뀌었으면 → 엑셀 값 우선
+   */
+  function reapplyXlEdits(tx, edits) {
+    const same = (a, b) => !!a && !!b && a.date === b.date && a.amt === b.amt && (a.desc || '') === (b.desc || '') && (a.cat || '') === (b.cat || '') && (a.memo || '') === (b.memo || '');
+    const out = {}; let kept = 0, done = 0, excel = 0;
+    const taken = new Set();
+    const del = new Set();
+    for (const [id, e] of Object.entries(edits)) {
+      let i = tx.findIndex((x) => x.id === id);
+      if (i >= 0 && e.now && same(tx[i], e.now)) { done++; continue; }
+      if (i < 0 || !same(tx[i], e.orig) || taken.has(i)) i = tx.findIndex((x, j) => !taken.has(j) && x.sheet === e.orig.sheet && same(x, e.orig));
+      if (i < 0) { if (e.now === null) done++; else excel++; continue; }
+      taken.add(i);
+      const x = tx[i];
+      if (e.now === null) del.add(i);
+      else tx[i] = { ...e.now, id: x.id, sheet: x.sheet, order: x.order, edited: true };
+      out[x.id] = { orig: x, now: e.now && { ...e.now, id: x.id, sheet: x.sheet, order: x.order }, at: e.at };
+      kept++;
+    }
+    for (const i of [...del].sort((a, b) => b - a)) tx.splice(i, 1);
+    return { edits: out, kept, done, excel };
   }
 
   /** 엑셀을 새로 올릴 때: 웹 입력분 중 엑셀에 이미 옮겨 적은 것은 정리, 없는 것은 유지 */
@@ -370,14 +412,19 @@
   /** 마지막으로 올린 원본 엑셀에 웹 입력분을 이어 적어 받기 (서식·요약 수식·다른 시트 그대로) */
   async function exportOriginal() {
     const web = data.tx.filter((t) => t.src === 'web');
+    const edits = data.xlEdits || {};
+    const nEd = Object.keys(edits).length;
     const r = await fetch('/api/data?original=1', { cache: 'no-store' }).catch(() => null);
     if (!r || r.status === 404) { toast('보관된 원본 엑셀이 없어요. 엑셀을 한 번 다시 올려 주세요'); return; }
     if (!r.ok) throw new Error('원본을 받지 못했어요 (HTTP ' + r.status + ')');
     const buf = await r.arrayBuffer();
-    const { blob, sheets } = web.length ? await OriginalExport.build(buf, web) : { blob: new Blob([buf], { type: MiniXlsx.MIME }), sheets: [] };
+    const { blob, sheets, edited } = web.length || nEd ? await OriginalExport.build(buf, web, edits) : { blob: new Blob([buf], { type: MiniXlsx.MIME }), sheets: [] };
     const base = String((data.meta.original && data.meta.original.name) || '가계부.xlsx').replace(/\.xlsx$/i, '');
     download(blob, `${base}_${isoToday().replace(/-/g, '')}.xlsx`);
-    toast(web.length ? `웹 입력 ${web.length}건을 ${sheets.map((s) => s.name + (s.created ? '(새 시트)' : '')).join(', ')} 시트 끝에 넣었어요` : '웹 입력분이 없어 원본 그대로 받았어요');
+    const msg = [];
+    if (sheets.length) msg.push(`웹 입력 ${sheets.reduce((a, s) => a + s.count, 0)}건을 ${sheets.map((s) => s.name + (s.created ? '(새 시트)' : '')).join(', ')} 시트 끝에 넣었어요`);
+    if (edited) msg.push(`엑셀 내역 수정 ${edited.upd}건${edited.del ? ` · 삭제 ${edited.del}건` : ''}을 그 칸에 반영했어요${edited.miss ? ` (원본에서 못 찾은 ${edited.miss}건 제외)` : ''}`);
+    toast(msg.join(' · ') || '웹 입력분이 없어 원본 그대로 받았어요');
   }
   function download(blob, name) {
     const a = document.createElement('a');
@@ -1013,7 +1060,7 @@
     $('#tx-count').textContent = `${list.length}건 · ${won(sum(list.filter((t) => t.cat !== '입금').map((t) => t.amt)))}${list.some((t) => t.cat === '입금') ? ` (입금 ${won(sum(list.filter((t) => t.cat === '입금').map((t) => t.amt)))} 별도)` : ''}`;
     $('#tx-body').innerHTML = list.map((t) => {
       const [yy, mm, dd] = t.date.split('-').map(Number);
-      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
+      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : t.edited ? ' <span class="edit-badge">수정</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="empty">내역이 없습니다</td></tr>';
   }
 
@@ -1106,6 +1153,7 @@
     $('#data-info').innerHTML = `
       <p><b>${esc(meta.file)}</b> · 서버 저장 ${new Date(meta.savedAt || meta.at).toLocaleString('ko-KR')} · 거래 ${data.tx.length.toLocaleString()}건 · ${S.months.length}개월 (${monthLong(S.months[0])} ~ ${monthLong(S.months[S.months.length - 1])})</p>
       <p><b>웹에서 입력한 내역</b> ${data.tx.filter((t) => t.src === 'web').length}건 — 엑셀에 옮겨 적은 뒤 엑셀을 올리면 자동으로 정리됩니다</p>
+      ${(() => { const e = Object.values(data.xlEdits || {}); return e.length ? `<p><b>웹에서 고친 엑셀 내역</b> 수정 ${e.filter((x) => x.now).length}건 · 삭제 ${e.filter((x) => !x.now).length}건 — 원본 엑셀 받기에 그 칸이 바뀌어 들어가요</p>` : ''; })()}
       <p><b>사용한 시트 (${meta.used.length})</b><br><span class="sheet-list">${meta.used.map(esc).join(', ')}</span></p>
       <p><b>제외한 시트 (${meta.skipped.length})</b> — 월 이름이 아닌 시트는 참고하지 않습니다<br><span class="sheet-list muted">${meta.skipped.map(esc).join(', ') || '없음'}</span></p>
       ${meta.warnings.length ? `<p><b>자동 보정 ${meta.warnings.length}건</b></p><ul class="warn-list">${meta.warnings.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
@@ -1234,10 +1282,14 @@
       if (!editing || !confirm('이 내역을 지울까요?')) return;
       try { await txOp('delete', { id: editing }); $('#entry').close(); toast('지웠어요'); } catch (e) { $('#entry-msg').textContent = e.message; }
     });
+    $('#entry-revert').addEventListener('click', async () => {
+      if (!editing || !confirm('엑셀에 있던 원래 값으로 되돌릴까요?')) return;
+      try { await txOp('revert', { id: editing }); $('#entry').close(); toast('원래대로 되돌렸어요'); } catch (e) { $('#entry-msg').textContent = e.message; }
+    });
     $('#tx-body').addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-id]'); if (!tr) return;
       const t = data.tx.find((x) => x.id === tr.dataset.id); if (!t) return;
-      if (t.src === 'web') openEntry(t); else toast('엑셀에서 온 내역이에요. 엑셀에서 고친 뒤 다시 올려 주세요');
+      openEntry(t);
     });
     $('#export-web').addEventListener('click', () => exportXlsx(true).catch((e) => alert('내보내기 실패: ' + e.message)));
     $('#export-all').addEventListener('click', () => exportXlsx(false).catch((e) => alert('내보내기 실패: ' + e.message)));
