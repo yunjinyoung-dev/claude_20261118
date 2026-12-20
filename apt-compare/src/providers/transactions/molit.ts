@@ -64,6 +64,7 @@ export class MolitTransactionProvider implements TransactionProvider {
       } catch (e) {
         throw new TransactionApiError(`공공데이터 서버에 연결하지 못했습니다 (${(e as Error).message})`, "network");
       }
+      if (res.status === 429) throw new TransactionApiError("공공데이터 서버가 바빠 잠시 후 다시 시도해 주세요 (HTTP 429).", "rate");
       const text = await res.text();
       if (!res.ok && !text.includes("<")) {
         throw new TransactionApiError(`공공데이터 서버 응답 오류 HTTP ${res.status}`, "upstream");
@@ -81,7 +82,9 @@ export class MolitTransactionProvider implements TransactionProvider {
         } catch (e) {
           const retryable = e instanceof TransactionApiError && ["network", "upstream", "rate"].includes(e.code);
           if (!retryable || attempt >= 3) throw e;
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1) + Math.random() * 400));
+          // 요청 과다(429·23)는 더 길게: 1.5s → 3s → 6s
+          const base = e.code === "rate" ? 1500 * 2 ** attempt : 800 * (attempt + 1);
+          await new Promise((r) => setTimeout(r, base + Math.random() * 600));
         }
       }
     };

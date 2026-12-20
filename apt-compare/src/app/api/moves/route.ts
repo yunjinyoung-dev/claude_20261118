@@ -10,7 +10,9 @@ export async function GET(req: NextRequest) {
   const days: MovePeriod = (MOVE_PERIODS as readonly number[]).includes(d) ? (d as MovePeriod) : 1;
   try {
     const data = await getSeoulMoves(days);
-    return Response.json(data, { headers: { "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=3600" } });
+    // 일부 구가 빠진 결과는 CDN에 오래 두지 않는다
+    const cache = data.warnings.length ? "public, s-maxage=30" : "public, s-maxage=1800, stale-while-revalidate=3600";
+    return Response.json(data, { headers: { "Cache-Control": cache } });
   } catch (e) {
     return Response.json({ error: (e as Error).message || "실거래 자료를 불러오지 못했습니다." }, { status: 502 });
   }

@@ -39,6 +39,10 @@ export async function cached<T>(key: string, ttlSeconds: number, load: () => Pro
   return p;
 }
 
+export function evict(key: string) {
+  store.delete(key);
+}
+
 /** 외부 API 동시 호출 수 제한 (공공데이터 서버 부하·트래픽 보호) */
 export function createLimiter(concurrency: number) {
   let active = 0;
