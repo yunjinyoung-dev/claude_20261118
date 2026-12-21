@@ -1271,6 +1271,28 @@
     $('#tx-filters').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; txFilter.cat = b.dataset.cat; renderTxTable(); });
     $('#tx-search').addEventListener('input', (e) => { txFilter.q = e.target.value; renderTxTable(); });
     $('#tx-sort').addEventListener('change', (e) => { pref.txSort = e.target.value; savePref(); renderTxTable(); });
+    // iPhone 키보드: 아래에 붙은 시트(캡처·입력 창)가 키보드에 가리고, 페이지가 밀려 올라가면서 커서가 엉뚱한 자리에 그려지는 문제
+    //  → 키보드 높이만큼 시트를 올리고, 페이지는 밀리지 않게, 입력칸을 시트 안에서 보이게 한 뒤 커서를 다시 그림
+    if (window.visualViewport) {
+      const vv = window.visualViewport;
+      const fit = () => {
+        const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+        document.querySelectorAll('dialog.sheet[open]').forEach((d) => { d.style.marginBottom = kb > 80 ? `${Math.round(kb)}px` : ''; });
+      };
+      vv.addEventListener('resize', fit);
+      vv.addEventListener('scroll', fit);
+    }
+    document.addEventListener('focusin', (e) => {
+      const el = e.target, d = el.closest && el.closest('dialog.sheet');
+      if (!d || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
+      setTimeout(() => {
+        if (window.scrollY) window.scrollTo(0, 0);
+        const r = el.getBoundingClientRect(), dr = d.getBoundingClientRect();
+        if (r.bottom > dr.bottom - 80 || r.top < dr.top + 10) d.scrollTop += r.top - dr.top - dr.height / 3;
+        d.scrollTop += 1; d.scrollTop -= 1; // 커서 다시 그리기
+      }, 350);
+    });
     $('#month-table').addEventListener('click', (e) => { const a = e.target.closest('[data-go]'); if (!a) return; e.preventDefault(); goMonth(a.dataset.go); });
     $('#tracker-form').addEventListener('submit', (e) => {
       e.preventDefault();

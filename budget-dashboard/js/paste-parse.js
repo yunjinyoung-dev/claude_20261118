@@ -153,7 +153,7 @@
   const hasWord = (s) => /[가-힣A-Za-z]/.test(s);
   /** 이름 줄 다듬기: '쿠팡 | 쿠팡 와우 카드' → 쿠팡,  'MY 카드 캐시백 → 내 케이뱅크계좌' → 이름 + 메모 */
   function nameParts(t) {
-    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/\s[>=ㅎ~\-ㅜㅠㅡ—–→]\s(?=\S)/g, ' → ').trim(), memo = '';
+    let name = String(t || '').replace(/\s*(?:->|=>|›)\s*/g, ' → ').replace(/([가-힣A-Za-z0-9)])\s*>\s*(?=[가-힣A-Za-z])/g, '$1 → ') /* '통장> 현대해상' */.replace(/\s[>=ㅎ~\-ㅜㅠㅡ—–→]\s(?=\S)/g, ' → ').trim(), memo = '';
     // 앞쪽 잡음 조각 ('9 . 쿠팡이츠', '?하 . 쿠팡이츠', 'ⓒ 쿠팡') 떼기: 숫자·기호뿐, 기호 섞인 한 글자, 짧은 소문자
     const junk = (w) => /^[^가-힣A-Za-z]+$/.test(w) || (/[^가-힣A-Za-z0-9]/.test(w) && (w.match(/[가-힣A-Za-z]/g) || []).length <= 1) || /^[a-z]{1,3}$/.test(w);
     const ws = name.split(' ');
@@ -522,6 +522,13 @@
       }
       const np = nameParts(raw);
       raw = np.name; memo = np.memo;
+      // 메모 우선: '보낸 계좌 → 받는 곳'은 받는 곳, '가맹점 | 상품명 | 카드'는 상품명을 사유로 (가계부에도 받는 곳으로 적음), 원래 이름은 메모로
+      //  단, 받는 곳이 내 계좌('캐시백 → 내 케이뱅크계좌')면 원래 이름이 사유
+      if (np.memo && (/^→/.test(np.memo) || !/→/.test(np.memo))) { // '이름 → 받는 곳' 또는 상품명만 ('카카오페이 충전 후 송금 | 케이뱅크 → 카카오페이 머니'의 화살표는 결제 수단이라 제외)
+        const parts = np.memo.replace(/^→\s*/, '').split(/\s*(?:→|·)\s*/).filter(Boolean);
+        const main = parts[0] || '';
+        if (realName(main) && !/^내\s/.test(main) && !SELF.test(main)) { memo = [np.name, ...parts.slice(1)].filter(Boolean).join(' · '); raw = main; }
+      }
       const voided = np.voided || /^취소\b/.test(t.same || '');
       dd = dd || fallbackDate || today;
       const c = classify(raw || '(이름 없음)', sign, dict, signed);

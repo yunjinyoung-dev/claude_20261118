@@ -301,7 +301,7 @@ body.dragging .drag-overlay { display: grid; }
   font-size: 28px; line-height: 1; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
 }
 .sheet {
-  border: 0; padding: 0; margin: auto auto 0; width: min(520px, 100%); max-height: 92vh;
+  border: 0; padding: 0; margin: auto auto 0; width: min(520px, 100%); max-height: min(92vh, calc(var(--vvh, 100vh) - 8px));
   border-radius: 20px 20px 0 0; background: var(--surface); color: var(--text);
 }
 @media (min-width: 640px) { .sheet { margin: auto; border-radius: 20px; } }
@@ -320,14 +320,14 @@ body.dragging .drag-overlay { display: grid; }
 .fab.small { width: 46px; height: 46px; right: calc(max(18px, env(safe-area-inset-right)) + 5px); bottom: calc(88px + env(safe-area-inset-bottom)); background: var(--surface); color: var(--text); border: 1px solid var(--border); display: grid; place-items: center; }
 .fab[hidden] { display: none; }
 .scan-list { display: grid; gap: 10px; } /* 안쪽 스크롤 없이 창 전체가 한 번에 스크롤 */
-#scan.sheet { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#scan.sheet { overflow-y: auto; overscroll-behavior: contain; } /* -webkit-overflow-scrolling 은 iOS 에서 입력 커서가 엇나가게 해서 뺌 */
 .sheet-foot { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--surface); padding: 10px 0 calc(18px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); border-top: 1px solid var(--border); z-index: 2; }
 .scan-list:empty { display: none; }
 #scan.sheet { width: min(780px, 100%); }
 .xl { border: 1px solid var(--xl-line); border-radius: 10px; overflow: hidden; background: var(--surface); }
 .xl-tab { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; background: var(--xl-head); border-bottom: 2px solid var(--xl-green); font-size: 12px; color: var(--muted); }
 .xl-tab b { color: var(--xl-green); font-size: 13px; }
-.xl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.xl-scroll { overflow-x: auto; }
 .xl-grid { border-collapse: collapse; width: 100%; font-size: 14px; table-layout: fixed; }
 .xl-grid th, .xl-grid td { border: 1px solid var(--xl-line); }
 .xl-grid th { background: var(--xl-head); color: var(--muted); font-weight: 500; font-size: 11px; height: 22px; }
