@@ -224,6 +224,11 @@ b { font-weight: 650; }
 .sum-cell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
 .sum-val { font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
 .tx-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.tx-search-row { display: flex; gap: 8px; align-items: center; width: 100%; }
+.tx-search-row input { flex: 1 1 auto; width: auto; }
+.tx-search-row select { flex: 0 0 auto; }
+.tx-tools select { height: 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 16px; padding: 0 8px; }
+.memo.added { color: var(--muted, #8b95a1); }
 .tx-tools input, .tracker-form input, .field input {
   height: 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
   font: inherit; font-size: 16px; padding: 0 10px; min-width: 0;

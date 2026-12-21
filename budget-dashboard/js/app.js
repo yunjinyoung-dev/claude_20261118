@@ -40,7 +40,7 @@
 
   /* ---------- 상태 ---------- */
   const pref = Object.assign(
-    { period: '12m', tab: 'dash', month: null, target: 3500000, trackers: ['쿠팡', '차지비', '교재교구'], theme: '' },
+    { period: '12m', tab: 'dash', month: null, target: 3500000, trackers: ['쿠팡', '차지비', '교재교구'], theme: '', txSort: 'date' },
     JSON.parse(localStorage.getItem(LS_PREF) || '{}')
   );
   const savePref = () => localStorage.setItem(LS_PREF, JSON.stringify(pref));
@@ -1089,16 +1089,38 @@
   }
 
   let txFilter = { cat: '', q: '' };
+  /**
+   * 내역 정렬. date: 날짜 오래된 순(같은 날은 원래 순서) · date-desc: 날짜 최근 순 · added: 등록 최신 순
+   * 등록 순서: 웹에서 넣은 내역(createdAt)이 가장 최근, 그다음 엑셀 내역은 시트·행 순서(아래 행일수록 나중에 적은 것)
+   */
+  function sortTx(list, mode) {
+    const idx = new Map(list.map((t, i) => [t, i]));
+    const a = list.slice();
+    if (mode === 'date-desc') a.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : idx.get(y) - idx.get(x)));
+    else if (mode === 'added') {
+      const key = (t) => (t.src === 'web' ? '2|' + (t.createdAt || '') : '1|' + String(t.sheet || '').padStart(16, '0') + '|' + String(t.order ?? idx.get(t)).padStart(8, '0'));
+      a.sort((x, y) => { const kx = key(x), ky = key(y); return kx < ky ? 1 : kx > ky ? -1 : idx.get(y) - idx.get(x); });
+    } else a.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : idx.get(x) - idx.get(y)));
+    return a;
+  }
+  function addedLabel(t) {
+    if (t.src === 'web' && t.createdAt) {
+      const d = new Date(t.createdAt);
+      if (!isNaN(d)) return `웹 등록 ${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    return t.src === 'web' ? '웹 등록' : `엑셀 ${t.sheet || ''}${t.order != null ? ` · ${t.order}번째` : ''}`;
+  }
   function renderTxTable() {
     const s = stat(pref.month);
     const cats = ['', ...SPEND_CATS, '입금'];
     $('#tx-filters').innerHTML = cats.map((c) => `<button class="pill ${txFilter.cat === c ? 'on' : ''}" data-cat="${c}">${c || '전체'}</button>`).join('');
     const q = txFilter.q.trim();
-    const list = s.tx.filter((t) => (!txFilter.cat || t.cat === txFilter.cat) && (!q || (t.desc + ' ' + t.memo).includes(q)));
+    const list = sortTx(s.tx.filter((t) => (!txFilter.cat || t.cat === txFilter.cat) && (!q || (t.desc + ' ' + t.memo).includes(q))), pref.txSort);
+    $('#tx-sort').value = pref.txSort;
     $('#tx-count').textContent = `${list.length}건 · ${won(sum(list.filter((t) => t.cat !== '입금').map((t) => t.amt)))}${list.some((t) => t.cat === '입금') ? ` (입금 ${won(sum(list.filter((t) => t.cat === '입금').map((t) => t.amt)))} 별도)` : ''}`;
     $('#tx-body').innerHTML = list.map((t) => {
       const [yy, mm, dd] = t.date.split('-').map(Number);
-      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : t.edited ? ' <span class="edit-badge">수정</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
+      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : t.edited ? ' <span class="edit-badge">수정</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}${pref.txSort === 'added' ? `<small class="memo added">${esc(addedLabel(t))}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="empty">내역이 없습니다</td></tr>';
   }
 
@@ -1248,6 +1270,7 @@
     $('#month-next').addEventListener('click', () => stepMonth(1));
     $('#tx-filters').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; txFilter.cat = b.dataset.cat; renderTxTable(); });
     $('#tx-search').addEventListener('input', (e) => { txFilter.q = e.target.value; renderTxTable(); });
+    $('#tx-sort').addEventListener('change', (e) => { pref.txSort = e.target.value; savePref(); renderTxTable(); });
     $('#month-table').addEventListener('click', (e) => { const a = e.target.closest('[data-go]'); if (!a) return; e.preventDefault(); goMonth(a.dataset.go); });
     $('#tracker-form').addEventListener('submit', (e) => {
       e.preventDefault();
