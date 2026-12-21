@@ -632,8 +632,9 @@
   /* ---------- 사진 대조: 줄마다 캡처의 그 부분을 붙여 눈으로 비교 ---------- */
   let photoOn = true;
   function rowImg(t) {
-    if (t.img === undefined) t.img = scanFromImg && t.src && window.FreeOcr ? FreeOcr.thumb([t.src.amt, t.src.name].filter((x) => x >= 0)) : '';
-    return t.img;
+    // t.img 는 파서가 넣는 '몇 번째 사진' 번호 → 미리보기 그림은 t.thumb 에 따로
+    if (t.thumb === undefined) t.thumb = scanFromImg && t.src && window.FreeOcr ? FreeOcr.thumb([t.src.amt, t.src.name].filter((x) => x >= 0)) : '';
+    return t.thumb;
   }
   function seenBox(t) {
     return `<label class="seen${t.seen ? ' on' : ''}"><input type="checkbox" data-k="seen"${t.seen ? ' checked' : ''}> 눈으로 확인</label>`;
@@ -641,7 +642,7 @@
   function photoRow(t, i) {
     if (!photoOn || !rowImg(t)) return '';
     return `<tr class="xl-vf xl-photo${t.seen ? ' seen-row' : ''}" data-i="${i}"><td class="rn">${t.seen ? '👁' : '📷'}</td><td colspan="4">
-      <img class="vf-img" src="${t.img}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b class="${t.tag === '입금' ? 'in' : ''}">${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b> · ${esc(String(t.date || ''))}</span>${seenBox(t)}</div>
+      <img class="vf-img" src="${t.thumb}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b class="${t.tag === '입금' ? 'in' : ''}">${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b> · ${esc(String(t.date || ''))}</span>${seenBox(t)}</div>
     </td><td class="xl-f"></td></tr>`;
   }
   function photoBar() {
