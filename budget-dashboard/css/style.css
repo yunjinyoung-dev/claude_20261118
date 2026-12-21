@@ -74,6 +74,32 @@
   --xl-line: #3a3d42; --xl-head: #24272b; --xl-un: #4d4119; --xl-green: #4fbf7d; --xl-un-ink: #ffd479;
   --shadow: none;
 }
+/* 나이트 모드: 밤에 보기 좋게 더 어둡고 파란빛을 줄인 따뜻한 색 */
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0907;
+  --surface: #15110d;
+  --surface-2: #1d1712;
+  --border: #2a221a;
+  --grid: #241d16;
+  --text: #e6d3b8;
+  --muted: #9c876d;
+  --primary: #d49a52;
+  --primary-ink: #1a1209;
+  --pos: #a3be62;
+  --neg: #e08463;
+  --muted-line: #6a5845;
+  --cat-0: #d49a52;
+  --cat-1: #d9744c;
+  --cat-2: #8fae6b;
+  --cat-3: #cfae4a;
+  --cat-4: #c9808f;
+  --cat-5: #a3be62;
+  --cat-6: #8a7a67;
+  --xl-line: #382d22; --xl-head: #201911; --xl-un: #463414; --xl-green: #a8c06e; --xl-un-ink: #efc778;
+  --shadow: none;
+}
+:root[data-theme="night"] img.vf-img { filter: brightness(.8) sepia(.25); } /* 캡처 그림도 눈부시지 않게 */
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -86,7 +112,8 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 h1, h2 { margin: 0; letter-spacing: -.01em; }
-h1 { font-size: 18px; }
+h1 { font-size: 18px; word-break: keep-all; }
+@media (max-width: 420px) { h1 { font-size: 17px; } }
 h2 { font-size: 15px; font-weight: 650; }
 small { font-size: 12px; color: var(--muted); }
 b { font-weight: 650; }

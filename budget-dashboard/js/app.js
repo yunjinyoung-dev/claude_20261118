@@ -1394,9 +1394,11 @@
     $('#refresh').addEventListener('click', async () => { if (await pull()) boot(); });
     // 앱으로 돌아올 때마다(아이폰↔아이패드 전환) 바뀐 게 있으면 새로 받아 옴
     document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && (await pull(true))) boot(); });
+    // 화면 모드: 자동(기기 설정) → 라이트 → 다크 → 나이트 → 자동
     $('#theme-toggle').addEventListener('click', () => {
-      const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-      pref.theme = dark ? 'light' : 'dark'; savePref(); applyTheme();
+      const order = ['', 'light', 'dark', 'night'];
+      pref.theme = order[(order.indexOf(pref.theme || '') + 1) % order.length]; savePref(); applyTheme();
+      toast(`${THEME_NAME[pref.theme || '']} 모드`);
     });
     let rt;
     window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => data && S && render(), 150); });
@@ -1406,9 +1408,15 @@
     if (i < 0 || i >= S.months.length) return;
     pref.month = S.months[i]; savePref(); renderMonth();
   }
+  const THEME_NAME = { '': '자동', light: '라이트', dark: '다크', night: '나이트' };
+  const THEME_ICON = { '': '◐', light: '☀', dark: '☾', night: '★' };
   function applyTheme() {
     if (pref.theme) document.documentElement.dataset.theme = pref.theme;
     else delete document.documentElement.dataset.theme;
+    const b = $('#theme-toggle');
+    if (b) { const n = THEME_NAME[pref.theme || ''] || '자동'; b.textContent = THEME_ICON[pref.theme || ''] || '◐'; b.title = b.ariaLabel = `화면 모드: ${n} (누르면 바뀜)`; b.setAttribute('aria-label', b.title); }
+    const tc = document.querySelector('meta[name="theme-color"]');
+    if (tc) tc.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#f5f6f8';
     if (data && S) render(); // 첫 계산(boot) 전에는 그리지 않음 — 다시 열 때 멈추던 원인
   }
 
