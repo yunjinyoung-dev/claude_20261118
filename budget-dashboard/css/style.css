@@ -492,3 +492,9 @@ button.sum-cell:active { background: var(--grid); }
 .lock-box .btn { height: 48px; justify-content: center; }
 .lock-box p { margin: 0; }
 .linkish { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; padding: 8px; cursor: pointer; }
+
+/* 제목 옆 사진 · 숫자 4자리 */
+.brand-photo { height: 58px; width: auto; flex: none; margin: -4px 0; }
+.brand-photo[hidden] { display: none; }
+@media (max-width: 560px) { .wide-only { display: none; } .top { gap: 8px; } }
+.lock-box input.pin { text-align: center; letter-spacing: .5em; font-size: 24px; height: 52px; }

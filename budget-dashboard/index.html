@@ -12,17 +12,18 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>녕구라미우쥬네 가계부 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=202612222328">
+  <link rel="stylesheet" href="css/style.css?v=202612222332">
 </head>
 <body>
   <header class="top">
+    <img id="brand-photo" class="brand-photo" alt="우주 사진" hidden>
     <div class="brand">
       <h1>녕구라미우쥬네 가계부</h1>
       <span id="data-badge" class="badge"></span>
       <span id="sync-badge" class="sync" aria-live="polite"></span>
     </div>
     <div class="top-actions">
-      <label class="btn primary">엑셀 올리기<input type="file" accept=".xlsx" hidden></label>
+      <label class="btn primary" title="엑셀 올리기"><span>엑셀<span class="wide-only"> 올리기</span></span><input type="file" accept=".xlsx" hidden></label>
       <button id="refresh" class="btn icon" aria-label="새로고침" title="서버에서 최신 데이터 받기">↻</button>
       <button id="theme-toggle" class="btn icon" aria-label="화면 모드: 자동" title="화면 모드: 자동">◐</button>
     </div>
@@ -232,8 +233,8 @@
         <form id="pw-form">
           <input name="username" value="가계부" autocomplete="username" hidden>
           <label class="field">지금 비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
-          <label class="field">새 비밀번호 (6자 이상)<input name="next" type="password" autocomplete="new-password" minlength="6" required></label>
-          <label class="field">새 비밀번호 한 번 더<input name="again" type="password" autocomplete="new-password" required></label>
+          <label class="field">새 비밀번호 (숫자 4자리)<input name="next" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label>
+          <label class="field">새 비밀번호 한 번 더<input name="again" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" required></label>
           <p id="pw-msg" class="status" role="alert"></p>
           <div class="btn-row"><button type="submit" class="btn primary">비밀번호 바꾸기</button><button id="lock-now" type="button" class="btn">이 기기 잠그기</button></div>
         </form>
@@ -325,12 +326,12 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
 
-  <script src="js/xlsx.js?v=202612222328"></script>
-  <script src="js/parse.js?v=202612222328"></script>
-  <script src="js/charts.js?v=202612222328"></script>
-  <script src="js/original-export.js?v=202612222328"></script>
-  <script src="js/ocr.js?v=202612222328"></script>
-  <script src="js/paste-parse.js?v=202612222328"></script>
-  <script src="js/app.js?v=202612222328"></script>
+  <script src="js/xlsx.js?v=202612222332"></script>
+  <script src="js/parse.js?v=202612222332"></script>
+  <script src="js/charts.js?v=202612222332"></script>
+  <script src="js/original-export.js?v=202612222332"></script>
+  <script src="js/ocr.js?v=202612222332"></script>
+  <script src="js/paste-parse.js?v=202612222332"></script>
+  <script src="js/app.js?v=202612222332"></script>
 </body>
 </html>

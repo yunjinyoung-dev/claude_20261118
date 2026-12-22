@@ -126,11 +126,14 @@
     const r = await fetch(url, opts);
     if (r.status !== 401) return r;
     const b = await r.json().catch(() => ({}));
-    lock(b.error === 'setup' ? 'setup' : 'login');
+    lock(b.error === 'setup' ? 'setup' : 'login', b.pin);
     throw Object.assign(new Error('비밀번호를 입력해 주세요'), { locked: true });
   }
   let lockMode = '';
-  function lock(mode) {
+  let pinMode = true;
+  function lock(mode, pin = true) {
+    pinMode = pin !== false || mode === 'setup';
+    $('#brand-photo').hidden = true; $('#brand-photo').removeAttribute('src');
     lockMode = mode;
     // 잠기면 이 기기에 남은 사본도 지움
     data = null; etag = ''; S = null;
@@ -140,18 +143,19 @@
     $('#empty').hidden = true;
     const f = $('#lock-form'), setup = mode === 'setup';
     f.reset();
-    $('#lock-title').textContent = setup ? '비밀번호 정하기' : '비밀번호 입력';
-    $('#lock-hint').textContent = setup ? '설정 코드를 넣고, 앞으로 쓸 비밀번호를 정해 주세요 (6자 이상).' : '이 기기에서 한 번만 입력하면 계속 열려요.';
+    $('#lock-title').textContent = setup ? '비밀번호 정하기' : pinMode ? '비밀번호 4자리' : '비밀번호 입력';
+    $('#lock-hint').textContent = setup ? '설정 코드를 넣고, 앞으로 쓸 숫자 4자리를 정해 주세요.' : '이 기기에서 한 번만 입력하면 계속 열려요.';
     f.code.closest('label').hidden = f.again.closest('label').hidden = !setup;
     f.code.required = f.again.required = setup;
+    for (const i of [f.password, f.again]) { i.inputMode = pinMode ? 'numeric' : 'text'; i.maxLength = pinMode ? 4 : 100; i.classList.toggle('pin', pinMode); }
     f.password.autocomplete = setup ? 'new-password' : 'current-password';
     $('#lock-forgot').hidden = setup;
     $('#lock-msg').textContent = '';
     $('#lock').hidden = false;
   }
   const authMsg = (r, b) => ({
-    wrong: `맞지 않아요 (${b.left}번 더 틀리면 10분 잠겨요)`, locked: `여러 번 틀려서 잠겼어요. ${b.minutes}분 뒤에 다시 해 주세요`,
-    short: '비밀번호는 6자 이상이어야 해요', used: '이미 쓴 설정 코드예요',
+    wrong: `맞지 않아요 (${b.left}번 더 틀리면 잠겨요)`, busy: '잠시 뒤에 다시 해 주세요', locked: `여러 번 틀려서 잠겼어요. ${b.minutes >= 60 ? Math.ceil(b.minutes / 60) + '시간' : b.minutes + '분'} 뒤에 다시 해 주세요`,
+    short: '비밀번호는 숫자 4자리로 정해 주세요', used: '이미 쓴 설정 코드예요',
   }[b.error] || `서버 오류 (HTTP ${r.status})`);
   async function authPost(body) {
     const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error('서버에 연결할 수 없어요'); });
@@ -171,8 +175,11 @@
         $('#lock').hidden = true;
         await pull();
         if ($('#lock').hidden) boot();
-      } catch (err) { msg.textContent = err.message; }
+      } catch (err) { msg.textContent = err.message; if (!setup) f.password.value = ''; }
       btn.disabled = false;
+    });
+    f.password.addEventListener('input', () => { // 4자리를 다 누르면 바로 열기
+      if (lockMode === 'login' && pinMode && /^\d{4}$/.test(f.password.value) && !f.querySelector('[type=submit]').disabled) f.requestSubmit();
     });
     $('#lock-forgot').addEventListener('click', () => lock('setup'));
     const c = $('#pw-form');
@@ -188,10 +195,19 @@
       try { await authPost({ op: 'logout' }); lock('login'); } catch (err) { toast(err.message); }
     });
   }
+  /** 제목 옆 사진: 로그인한 뒤에만 받아 옴 */
+  function showPhoto() {
+    const i = $('#brand-photo');
+    if (i.getAttribute('src')) return;
+    i.onload = () => { i.hidden = false; };
+    i.onerror = () => { i.hidden = true; i.removeAttribute('src'); };
+    i.src = '/api/photo';
+  }
   async function pull(quiet) {
     if (!quiet) setSync('loading');
     try {
       const r = await api('/api/data', { headers: etag && data ? { 'If-None-Match': etag } : {}, cache: 'no-store' });
+      if (r.ok || r.status === 304 || r.status === 404) showPhoto();
       if (r.status === 304) { setSync('ok', savedLabel()); return false; }
       if (r.status === 404) { setSync('ok', '서버에 데이터 없음'); return false; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
