@@ -6,7 +6,7 @@
   ],
   "crons": [
     {
-      "path": "/api/moves/warm",
+      "path": "/api/moves?days=30&warm=1",
       "schedule": "40 20 * * *"
     }
   ]

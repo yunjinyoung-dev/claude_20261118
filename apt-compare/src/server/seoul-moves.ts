@@ -1,5 +1,4 @@
 import "server-only";
-import { unstable_cache } from "next/cache";
 import { recentMonths, todayKST } from "@/domain/dates";
 import {
   computeMoves,
@@ -9,7 +8,7 @@ import {
 } from "@/domain/metrics/moves";
 import { getTransactionProvider } from "@/providers/transactions";
 import type { YearMonth } from "@/domain/types";
-import { cached, evict, ttlSecondsFor } from "./cache";
+import { cached, evict } from "./cache";
 import { REGIONS } from "./regions";
 import householdsData from "@/data/complex-households.json";
 
@@ -40,29 +39,21 @@ const shift = (iso: string, days: number) =>
     .toISOString()
     .slice(0, 10);
 
-/**
- * 구·월별 매매를 화면에 필요한 칸만 남겨 Next 데이터 캐시에 보관 (배포가 바뀌어도 유지).
- * 지난 자료는 7일, 이번 달·지난달은 6시간마다 새로 받는다. 실패하면 보관하지 않는다.
- */
-function monthRows(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
-  return unstable_cache(
-    async () =>
-      (await getTransactionProvider().getTrades(lawdCd, ym)).map((t) => ({
-        complexId: t.complexId,
-        aptNm: t.aptNm,
-        umdNm: t.umdNm,
-        lawdCd: t.complexId.slice(0, 5),
-        areaKey: t.areaKey,
-        exclusiveArea: t.exclusiveArea,
-        floor: t.floor,
-        price: t.price,
-        date: t.date,
-        canceled: t.canceled,
-        dealingType: t.dealingType,
-      })),
-    ["seoul-month-v1", lawdCd, ym],
-    { revalidate: ttlSecondsFor(ym) },
-  )();
+/** 구·월별 매매에서 화면에 필요한 칸만 (월별 캐시는 provider가 처리) */
+async function monthRows(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
+  return (await getTransactionProvider().getTrades(lawdCd, ym)).map((t) => ({
+    complexId: t.complexId,
+    aptNm: t.aptNm,
+    umdNm: t.umdNm,
+    lawdCd: t.complexId.slice(0, 5),
+    areaKey: t.areaKey,
+    exclusiveArea: t.exclusiveArea,
+    floor: t.floor,
+    price: t.price,
+    date: t.date,
+    canceled: t.canceled,
+    dealingType: t.dealingType,
+  }));
 }
 
 /** 서울 25개 구 × 최근 13개월 매매 */
@@ -122,37 +113,29 @@ async function seoulRowsCached(today: string) {
   return data;
 }
 
-/** 일부 구가 빠진 결과: 캐시에 넣지 않고 그대로 돌려주기 위한 표시 */
-class PartialResult extends Error {
-  constructor(readonly data: SeoulMovesResponse) {
-    super("partial");
-  }
-}
+/** 서울 구별 등락 (원자료는 서버 메모리에 30분, 빠진 구가 있으면 1분) */
+export const getSeoulMoves = (days: MovePeriod) => computeSeoulMoves(days);
 
 /**
- * 계산 결과를 Next 데이터 캐시(배포·서버 인스턴스가 바뀌어도 유지)에 30분 보관.
- * 30분이 지나면 일단 이전 결과를 바로 주고 뒤에서 새로 계산한다 → 처음 여는 사람도 기다리지 않음.
+ * 캐시 미리 채우기 (매일 새벽 Cron).
+ * 공공데이터 서버가 몰린 요청을 자주 거절해서, 빠진 구가 없을 때까지 1분씩 쉬며 반복 (최대 약 4분)
  */
-export async function getSeoulMoves(
-  days: MovePeriod,
-): Promise<SeoulMovesResponse> {
-  try {
-    return await unstable_cache(
-      async () => {
-        const r = await computeSeoulMoves(days);
-        if (r.warnings.length) throw new PartialResult(r); // 빠진 구가 있으면 보관하지 않음
-        return r;
-      },
-      ["seoul-moves-v2", String(days)],
-      { revalidate: 30 * 60, tags: [movesTag(days)] },
-    )();
-  } catch (e) {
-    if (e instanceof PartialResult) return e.data;
-    throw e;
+export async function warmSeoulMoves(
+  budgetMs = 200_000,
+): Promise<{ complete: boolean; rounds: number; ms: number }> {
+  const started = Date.now();
+  for (let round = 1; ; round++) {
+    let complete = true;
+    try {
+      complete = (await computeSeoulMoves(30)).warnings.length === 0;
+    } catch {
+      complete = false;
+    }
+    if (complete || Date.now() - started > budgetMs)
+      return { complete, rounds: round, ms: Date.now() - started };
+    await new Promise((r) => setTimeout(r, 62_000));
   }
 }
-
-export const movesTag = (days: MovePeriod) => `seoul-moves-${days}`;
 
 async function computeSeoulMoves(
   days: MovePeriod,

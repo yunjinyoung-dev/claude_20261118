@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { formatManwon, formatPercent } from "@/domain/format";
 import { HOUSEHOLD_RANGES, PYEONG_RANGES, pyeongType, type Range } from "@/domain/finder";
@@ -40,9 +40,28 @@ const dot = (iso: string) => iso.slice(2).replaceAll("-", ".");
 const signed = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${formatPercent(Math.abs(r))}`;
 const tone = (r: number | null) => (r == null || Math.abs(r) < 0.0005 ? "text-slate-400" : r > 0 ? "text-[var(--up)]" : "text-[var(--down)]");
 
+/** 기기 저장: 마지막으로 받은 온전한 결과 (기간별) */
+const SAVE_KEY = (days: number) => `apt:moves:${days}`;
+function loadSaved(days: number): SeoulMovesResponse | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY(days));
+    const d = raw ? (JSON.parse(raw) as SeoulMovesResponse) : null;
+    // 3일 넘은 자료는 쓰지 않는다
+    return d && d.updatedAt && Date.now() - Date.parse(d.updatedAt) < 3 * 86_400_000 ? d : null;
+  } catch {
+    return null;
+  }
+}
+function save(days: number, d: SeoulMovesResponse) {
+  try {
+    localStorage.setItem(SAVE_KEY(days), JSON.stringify(d));
+  } catch {
+    /* 저장 공간 부족 등은 무시 */
+  }
+}
+
 /** 서울 구별 실거래 등락 (직전 거래 대비) */
 export function MovesView() {
-  const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const days = ([1, 7, 30] as const).find((d) => String(d) === params.get("days")) ?? 1;
@@ -53,9 +72,10 @@ export function MovesView() {
   const py = useMemo(() => pickKeys(pyRaw, PYEONG_RANGES), [pyRaw]);
   const hh = useMemo(() => pickKeys(hhRaw, HOUSEHOLD_RANGES), [hhRaw]);
   const filtered = py.length > 0 || hh.length > 0;
-  const toggle = (name: "py" | "hh", cur: Range[], all: Range[], key: string | null) => {
+  const toggle = (name: "py" | "hh", all: Range[], key: string | null) => {
     if (key == null) return set({ [name]: null, gu: null });
-    const keys = new Set(cur.map((r) => r.key));
+    // 빠르게 여러 번 눌러도 앞의 선택이 사라지지 않게, 화면 상태가 아니라 지금 주소에서 읽는다
+    const keys = new Set(pickKeys(new URLSearchParams(window.location.search).get(name), all).map((r) => r.key));
     if (keys.has(key)) keys.delete(key);
     else keys.add(key);
     // 전부 고르면 '전체'와 같으니 비운다
@@ -66,27 +86,43 @@ export function MovesView() {
   const [retry, setRetry] = useState(0);
   const [shown, setShown] = useState(PAGE);
   const [slow, setSlow] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const set = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
+    const next = new URLSearchParams(window.location.search);
     for (const [k, v] of Object.entries(patch)) (v == null ? next.delete(k) : next.set(k, v));
-    router.replace(`${pathname}?${next}`, { scroll: false });
+    // history.replaceState는 주소를 바로 바꾸고 useSearchParams에도 반영된다 (서버 왕복 없음)
+    const qs = next.toString();
+    window.history.replaceState(null, "", qs ? `${pathname}?${qs}` : pathname);
     setShown(PAGE);
   };
 
   useEffect(() => {
     const ctrl = new AbortController();
-    setState((s) => (s.kind === "ok" && s.data.days === days ? s : { kind: "loading" }));
+    // 이 기기에 저장해 둔 마지막 결과가 있으면 바로 보여 주고, 뒤에서 최신 자료로 바꾼다
+    const saved = loadSaved(days);
+    setState((s) => (saved ? { kind: "ok", data: saved } : s.kind === "ok" && s.data.days === days ? s : { kind: "loading" }));
+    setRefreshing(true);
     setSlow(false);
     const t = setTimeout(() => setSlow(true), 4000);
     fetch(`/api/moves?days=${days}`, { signal: ctrl.signal })
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error);
-        setState({ kind: "ok", data: j as SeoulMovesResponse });
+        const fresh = j as SeoulMovesResponse;
+        // 빠진 구가 있는 결과보다 저장해 둔 온전한 결과가 낫다
+        if (fresh.warnings.length && saved) return;
+        setState({ kind: "ok", data: fresh });
+        if (!fresh.warnings.length) save(days, fresh);
       })
-      .catch((e) => (e as Error).name !== "AbortError" && setState({ kind: "error", message: (e as Error).message || "불러오지 못했어요." }))
-      .finally(() => clearTimeout(t));
+      .catch((e) => {
+        if ((e as Error).name === "AbortError" || saved) return;
+        setState({ kind: "error", message: (e as Error).message || "불러오지 못했어요." });
+      })
+      .finally(() => {
+        clearTimeout(t);
+        if (!ctrl.signal.aborted) setRefreshing(false);
+      });
     return () => {
       clearTimeout(t);
       ctrl.abort();
@@ -125,6 +161,7 @@ export function MovesView() {
         <p className="text-sm text-slate-500">
           {data ? (data.from === data.to ? `${dot(data.to)} 계약` : `${dot(data.from)} ~ ${dot(data.to)} 계약`) : "계약일 기준"} · 같은 단지·평형의 직전 거래 대비
         </p>
+        {data && refreshing && <p className="text-xs text-blue-600">최신 실거래 확인 중…</p>}
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -132,8 +169,8 @@ export function MovesView() {
         <Segmented value={sort} items={[["down", "하락순"], ["up", "상승순"]]} onChange={(v) => set({ sort: v === "down" ? null : v })} label="정렬" />
       </div>
       <div className="-mt-2 space-y-2">
-        <ChipRow label="평형" items={PY_ITEMS} selected={py.map((r) => r.key)} onToggle={(k) => toggle("py", py, PYEONG_RANGES, k)} />
-        <ChipRow label="세대" items={HH_ITEMS} selected={hh.map((r) => r.key)} onToggle={(k) => toggle("hh", hh, HOUSEHOLD_RANGES, k)} />
+        <ChipRow label="평형" items={PY_ITEMS} selected={py.map((r) => r.key)} onToggle={(k) => toggle("py", PYEONG_RANGES, k)} />
+        <ChipRow label="세대" items={HH_ITEMS} selected={hh.map((r) => r.key)} onToggle={(k) => toggle("hh", HOUSEHOLD_RANGES, k)} />
       </div>
 
       {state.kind === "loading" && (
