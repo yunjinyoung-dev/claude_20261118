@@ -49,7 +49,8 @@
       e.n++;
       const tag = t.cat === '일반' ? '' : t.cat;
       e.tags[tag] = (e.tags[tag] || 0) + 1;
-      if (t.src === 'web' && t.raw) learned.set(norm(t.raw), { desc: d, tag });
+      // 교재교구는 '쿠팡'에서 산 것도 있어, 배우면 다음 쿠팡이 모두 교재교구가 됨 → 배우지 않음
+      if (t.src === 'web' && t.raw && d !== '교재교구') learned.set(norm(t.raw), { desc: d, tag });
     }
     for (const e of by.values()) {
       const top = Object.entries(e.tags).sort((a, b) => b[1] - a[1])[0];

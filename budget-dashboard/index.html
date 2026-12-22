@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>녕구라미우쥬네 가계부 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=202612221205">
+  <link rel="stylesheet" href="css/style.css?v=202612222324">
 </head>
 <body>
   <header class="top">
@@ -57,6 +57,16 @@
         <div id="chart-saved" class="chart" aria-label="누적으로 모은 돈 추이"></div>
       </section>
       <section id="kpis" class="kpis"></section>
+
+      <section class="card">
+        <div class="card-head"><h2>연도별 통계</h2><span class="hint">항목을 누르면 그 해 내역이 모두 보여요</span></div>
+        <div class="month-nav year-nav">
+          <button id="year-prev" type="button" class="btn icon" aria-label="이전 해">‹</button>
+          <select id="year-select" aria-label="연도 선택"></select>
+          <button id="year-next" type="button" class="btn icon" aria-label="다음 해">›</button>
+        </div>
+        <div id="year-stats" class="sum-grid"></div>
+      </section>
 
       <section class="card">
         <h2>한눈에 보는 패턴</h2>
@@ -108,6 +118,7 @@
           <div id="chart-month-saved" class="chart"></div>
         </div>
       </section>
+      <p class="hint">칸을 누르면 그 해 내역이 모두 보여요</p>
       <section id="month-summary" class="sum-grid"></section>
 
       <div class="grid-2">
@@ -239,6 +250,20 @@
     </form>
   </dialog>
 
+  <dialog id="drill" class="sheet" aria-labelledby="drill-title">
+    <div class="drill-top">
+      <div class="sheet-head">
+        <button id="drill-prev" type="button" class="btn icon" aria-label="이전 해">‹</button>
+        <h2 id="drill-title"></h2>
+        <button id="drill-next" type="button" class="btn icon" aria-label="다음 해">›</button>
+        <span class="grow"></span>
+        <button id="drill-close" type="button" class="btn icon" aria-label="닫기">✕</button>
+      </div>
+      <div id="drill-sum" class="drill-sum"></div>
+    </div>
+    <div id="drill-list" class="drill-list"></div>
+  </dialog>
+
   <dialog id="entry" class="sheet">
     <form id="entry-form" method="dialog" autocomplete="off">
       <div class="sheet-head"><h2 id="entry-title">내역 추가</h2><button id="entry-cancel" type="button" class="btn icon" aria-label="닫기">✕</button></div>
@@ -252,6 +277,7 @@
           <button type="button" class="pill" data-tag="특수">특수</button>
           <button type="button" class="pill" data-tag="외식배달">외식배달</button>
           <button type="button" class="pill" data-tag="우주">우주</button>
+          <button type="button" class="pill" data-sub="교재교구" title="사유 교재교구 · 참고 우주로 적어요">교재교구</button>
           <button type="button" class="pill" data-tag="여행">여행</button>
           <button type="button" class="pill" data-tag="미분류">미분류</button>
           <button type="button" class="pill" data-tag="입금">입금</button>
@@ -273,12 +299,12 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
 
-  <script src="js/xlsx.js?v=202612221205"></script>
-  <script src="js/parse.js?v=202612221205"></script>
-  <script src="js/charts.js?v=202612221205"></script>
-  <script src="js/original-export.js?v=202612221205"></script>
-  <script src="js/ocr.js?v=202612221205"></script>
-  <script src="js/paste-parse.js?v=202612221205"></script>
-  <script src="js/app.js?v=202612221205"></script>
+  <script src="js/xlsx.js?v=202612222324"></script>
+  <script src="js/parse.js?v=202612222324"></script>
+  <script src="js/charts.js?v=202612222324"></script>
+  <script src="js/original-export.js?v=202612222324"></script>
+  <script src="js/ocr.js?v=202612222324"></script>
+  <script src="js/paste-parse.js?v=202612222324"></script>
+  <script src="js/app.js?v=202612222324"></script>
 </body>
 </html>
