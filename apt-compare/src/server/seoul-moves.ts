@@ -6,11 +6,11 @@ import {
   type Move,
   type MoveInput,
 } from "@/domain/metrics/moves";
-import { getTransactionProvider } from "@/providers/transactions";
 import type { YearMonth } from "@/domain/types";
-import { cached, evict } from "./cache";
-import { REGIONS } from "./regions";
 import householdsData from "@/data/complex-households.json";
+import { getTransactionProvider } from "@/providers/transactions";
+import { readJson, writeJson } from "./blob-store";
+import { REGIONS } from "./regions";
 
 const HH = (householdsData as unknown as { items: Record<string, number> })
   .items;
@@ -29,141 +29,311 @@ export interface SeoulMovesResponse {
   moves: Move[];
   warnings: string[];
   source: "molit" | "sample";
-  /** 국토부 자료를 모아 온 시각 (ISO) */
+  /** 국토부 자료를 모아 계산한 시각 (ISO) */
   updatedAt: string;
 }
+
+/*
+ * 저장 구조 (Vercel Blob)
+ *  - results.json : 직전일·7일·30일 계산 결과. 요청은 이 파일만 읽어 바로 응답한다.
+ *  - recent.json  : 최근 3개월 원자료 (계약 후 30일 신고라 계속 늘어남) → 새로 계산할 때마다 다시 받음
+ *  - old.json     : 그 이전 10개월 원자료 (직전 거래 찾기용, 거의 안 바뀜) → 7일마다 다시 받음
+ * 국토부가 일부 구를 거절해도 저장해 둔 자료로 메워 결과가 비지 않게 한다.
+ */
+const KEY = {
+  results: "moves/v1/results.json",
+  recent: "moves/v1/recent.json",
+  old: "moves/v1/old.json",
+};
+const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
+const OLD_TTL_MS = 7 * 86_400_000;
+const RECENT_MONTHS = 3;
+const TOTAL_MONTHS = 13; // 직전 거래는 1년 안에서 찾는다
+
+type Results = {
+  updatedAt: string;
+  complete: boolean;
+  results: Record<MovePeriod, SeoulMovesResponse>;
+};
+/** 월별 → 구별 원자료 */
+type MonthStore<R> = Record<
+  YearMonth,
+  { fetchedAt: number; gu: Record<string, R[]> }
+>;
+/** 지난 달 원자료는 직전 거래로만 쓰므로 [단지, 평형, 가격, 계약일, 층]만 */
+type OldRow = [string, number, number, string, number | null];
 
 const SEOUL = REGIONS.filter((r) => r.sido === "서울특별시");
 const shift = (iso: string, days: number) =>
   new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000)
     .toISOString()
     .slice(0, 10);
+const guName = (cd: string) =>
+  SEOUL.find((r) => r.lawdCd === cd)?.sigungu ?? cd;
 
-/** 구·월별 매매에서 화면에 필요한 칸만 (월별 캐시는 provider가 처리) */
-async function monthRows(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
-  return (await getTransactionProvider().getTrades(lawdCd, ym)).map((t) => ({
-    complexId: t.complexId,
-    aptNm: t.aptNm,
-    umdNm: t.umdNm,
-    lawdCd: t.complexId.slice(0, 5),
-    areaKey: t.areaKey,
-    exclusiveArea: t.exclusiveArea,
-    floor: t.floor,
-    price: t.price,
-    date: t.date,
-    canceled: t.canceled,
-    dealingType: t.dealingType,
-  }));
+async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
+  return (await getTransactionProvider().getTrades(lawdCd, ym))
+    .filter((t) => !t.canceled && t.dealingType !== "직거래")
+    .map((t) => ({
+      complexId: t.complexId,
+      aptNm: t.aptNm,
+      umdNm: t.umdNm,
+      lawdCd: t.complexId.slice(0, 5),
+      areaKey: t.areaKey,
+      exclusiveArea: t.exclusiveArea,
+      floor: t.floor,
+      price: t.price,
+      date: t.date,
+      canceled: false,
+      dealingType: t.dealingType,
+    }));
 }
 
-/** 서울 25개 구 × 최근 13개월 매매 */
-async function seoulRows(): Promise<{
-  rows: MoveInput[];
-  warnings: string[];
-  source: "molit" | "sample";
-}> {
-  const months = recentMonths(13);
-  const jobs = SEOUL.flatMap((r) => months.map((ym) => ({ r, ym })));
-  const settle = (i: number) =>
-    monthRows(jobs[i].r.lawdCd, jobs[i].ym).then(
-      (value): PromiseSettledResult<MoveInput[]> => ({
-        status: "fulfilled",
-        value,
-      }),
-      (reason): PromiseSettledResult<MoveInput[]> => ({
-        status: "rejected",
-        reason,
-      }),
-    );
-  let results = await Promise.all(jobs.map((_, i) => settle(i)));
-  // 공공데이터 서버가 한꺼번에 몰린 요청을 거절할 때가 있어, 실패한 것만 잠시 쉬었다가 한 번 더
-  if (results.some((x) => x.status === "rejected")) {
-    await new Promise((r) => setTimeout(r, 3000));
-    results = await Promise.all(
-      results.map((res, i) => (res.status === "fulfilled" ? res : settle(i))),
-    );
-  }
-  const rows: MoveInput[] = [];
-  const failed = new Set<string>();
-  results.forEach((res, i) => {
-    if (res.status === "fulfilled") rows.push(...res.value);
-    else failed.add(jobs[i].r.sigungu);
-  });
-  if (failed.size === SEOUL.length)
-    throw (
-      results.find((x) => x.status === "rejected") as PromiseRejectedResult
-    ).reason;
-  const warnings = failed.size
-    ? [
-        `일부 구 자료를 아직 못 받았어요(${[...failed].join(", ")}). 1분쯤 뒤 새로고침하면 채워져요.`,
-      ]
-    : [];
-  return { rows, warnings, source: getTransactionProvider().name };
-}
-
-/** 구별 원자료: 전부 받았으면 30분, 일부 구가 빠졌으면 1분만 메모리에 보관 (빠진 구는 다음 요청에서 다시) */
-async function seoulRowsCached(today: string) {
-  const key = `seoul-rows:${today}`;
-  const load = async () => ({ ...(await seoulRows()), at: Date.now() });
-  let data = await cached(key, 30 * 60, load);
-  if (data.warnings.length && Date.now() - data.at > 60_000) {
-    evict(key);
-    data = await cached(key, 30 * 60, load);
-  }
-  return data;
-}
-
-/** 서울 구별 등락 (원자료는 서버 메모리에 30분, 빠진 구가 있으면 1분) */
-export const getSeoulMoves = (days: MovePeriod) => computeSeoulMoves(days);
+const toOld = (r: MoveInput): OldRow => [
+  r.complexId,
+  r.areaKey,
+  r.price,
+  r.date,
+  r.floor ?? null,
+];
+const fromOld = ([
+  complexId,
+  areaKey,
+  price,
+  date,
+  floor,
+]: OldRow): MoveInput => ({
+  complexId,
+  areaKey,
+  price,
+  date,
+  floor: floor ?? undefined,
+  lawdCd: complexId.slice(0, 5),
+  aptNm: "",
+  umdNm: "",
+  exclusiveArea: areaKey,
+  canceled: false,
+});
 
 /**
- * 캐시 미리 채우기 (매일 새벽 Cron).
- * 공공데이터 서버가 몰린 요청을 자주 거절해서, 빠진 구가 없을 때까지 1분씩 쉬며 반복 (최대 약 4분)
+ * 고른 달들을 구별로 받아 저장분에 합친다. 실패한 구는 저장분 유지.
+ * @returns 이번에 받지 못했고 저장분도 없는 구 이름
  */
-export async function warmSeoulMoves(
-  budgetMs = 200_000,
-): Promise<{ complete: boolean; rounds: number; ms: number }> {
-  const started = Date.now();
-  for (let round = 1; ; round++) {
-    let complete = true;
+async function refreshMonths<R>(
+  store: MonthStore<R>,
+  months: YearMonth[],
+  convert: (r: MoveInput) => R,
+  needsFetch: (ym: YearMonth) => boolean,
+): Promise<{ missing: Set<string>; changed: boolean }> {
+  // 다시 받을 달은 전부, 아니면 저장분에 없는 구만
+  const jobs = months.flatMap((ym) => {
+    const all = needsFetch(ym);
+    return SEOUL.filter((r) => all || !store[ym]?.gu[r.lawdCd]).map((r) => ({
+      ym,
+      r,
+    }));
+  });
+  const settle = async (j: (typeof jobs)[number]) => {
     try {
-      complete = (await computeSeoulMoves(30)).warnings.length === 0;
+      return { j, rows: (await fetchMonth(j.r.lawdCd, j.ym)).map(convert) };
     } catch {
-      complete = false;
+      return { j, rows: null };
     }
-    if (complete || Date.now() - started > budgetMs)
-      return { complete, rounds: round, ms: Date.now() - started };
-    await new Promise((r) => setTimeout(r, 62_000));
+  };
+  let results = await Promise.all(jobs.map(settle));
+  // 공공데이터 서버가 몰린 요청을 거절할 때가 있어, 실패한 것만 잠시 쉬었다가 한 번 더
+  if (results.some((x) => !x.rows)) {
+    await new Promise((r) => setTimeout(r, 3000));
+    results = await Promise.all(results.map((x) => (x.rows ? x : settle(x.j))));
   }
+  const now = Date.now();
+  const failedMonths = new Set<YearMonth>();
+  for (const { j, rows } of results) {
+    const m = (store[j.ym] ??= { fetchedAt: 0, gu: {} });
+    if (rows) m.gu[j.r.lawdCd] = rows;
+    else failedMonths.add(j.ym);
+  }
+  // 그 달 25개 구가 모두 이번에 새로 받아졌거나 처음 다 채워졌을 때 받은 시각 갱신 (일부 실패면 다음에 다시)
+  for (const ym of new Set(jobs.map((j) => j.ym))) {
+    const full = jobs.filter((j) => j.ym === ym).length === SEOUL.length;
+    if (!failedMonths.has(ym) && (full || store[ym].fetchedAt === 0))
+      store[ym].fetchedAt = now;
+  }
+  const missing = new Set<string>();
+  for (const ym of months)
+    for (const r of SEOUL) if (!store[ym]?.gu[r.lawdCd]) missing.add(r.sigungu);
+  return { missing, changed: jobs.length > 0 && results.some((x) => x.rows) };
 }
 
-async function computeSeoulMoves(
+/** 원자료로 기간별 결과 계산 */
+function compute(
+  rows: MoveInput[],
   days: MovePeriod,
-): Promise<SeoulMovesResponse> {
+  warnings: string[],
+  updatedAt: string,
+): SeoulMovesResponse {
   const today = todayKST();
-  const { rows, warnings, source, at } = await seoulRowsCached(today);
   const yesterday = shift(today, -1);
   // 직전일: 어제. 어제 계약이 하나도 없으면(주말·연휴) 어제 이전 가장 최근 계약일
-  const dates = rows
-    .filter((r) => !r.canceled && r.date <= yesterday)
-    .map((r) => r.date);
-  const latest = dates.length ? dates.reduce((a, b) => (a > b ? a : b)) : null;
+  let latest: string | null = null;
+  for (const r of rows)
+    if (r.aptNm && r.date <= yesterday && (!latest || r.date > latest))
+      latest = r.date;
   const to = latest && latest < yesterday ? latest : yesterday;
   const from = shift(to, -(days - 1));
   const { moves, districts } = computeMoves(rows, from, to);
-  const name = (cd: string) =>
-    SEOUL.find((r) => r.lawdCd === cd)?.sigungu ?? cd;
   return {
     from,
     to,
     days,
     latest,
-    districts: districts.map((d) => ({ ...d, name: name(d.lawdCd) })),
+    districts: districts.map((d) => ({ ...d, name: guName(d.lawdCd) })),
     moves: moves
       .map((m) => (HH[m.complexId] ? { ...m, households: HH[m.complexId] } : m))
       .sort((a, b) => a.ratio - b.ratio),
     warnings,
-    source,
-    updatedAt: new Date(at).toISOString(),
+    source: getTransactionProvider().name,
+    updatedAt,
   };
+}
+
+/** 국토부에서 새로 받아 세 기간 결과를 다시 계산하고 저장 */
+async function rebuild(): Promise<Results> {
+  const months = recentMonths(TOTAL_MONTHS);
+  const recentYms = months.slice(-RECENT_MONTHS);
+  const oldYms = months.slice(0, -RECENT_MONTHS);
+  const [recentStore, oldStore] = await Promise.all([
+    readJson<MonthStore<MoveInput>>(KEY.recent).then((s) => s ?? {}),
+    readJson<MonthStore<OldRow>>(KEY.old).then((s) => s ?? {}),
+  ]);
+  // 지난 달: 최근 3개월 저장분에 있던 달이면 옮겨 오고(월이 바뀐 경우), 7일 지난 달만 새로 받음
+  for (const ym of oldYms) {
+    if (!oldStore[ym] && recentStore[ym]) {
+      oldStore[ym] = {
+        fetchedAt: recentStore[ym].fetchedAt,
+        gu: Object.fromEntries(
+          Object.entries(recentStore[ym].gu).map(([k, v]) => [k, v.map(toOld)]),
+        ),
+      };
+    }
+  }
+  const now = Date.now();
+  const [recent, old] = await Promise.all([
+    refreshMonths(
+      recentStore,
+      recentYms,
+      (r) => r,
+      () => true,
+    ),
+    refreshMonths(
+      oldStore,
+      oldYms,
+      toOld,
+      (ym) =>
+        !oldStore[ym] ||
+        (oldStore[ym].fetchedAt > 0 &&
+          now - oldStore[ym].fetchedAt > OLD_TTL_MS),
+    ),
+  ]);
+  // 범위를 벗어난 달은 버림
+  for (const ym of Object.keys(recentStore))
+    if (!recentYms.includes(ym as YearMonth))
+      delete recentStore[ym as YearMonth];
+  for (const ym of Object.keys(oldStore))
+    if (!oldYms.includes(ym as YearMonth)) delete oldStore[ym as YearMonth];
+
+  const rows: MoveInput[] = [];
+  for (const ym of recentYms)
+    for (const list of Object.values(recentStore[ym]?.gu ?? {}))
+      rows.push(...list);
+  for (const ym of oldYms)
+    for (const list of Object.values(oldStore[ym]?.gu ?? {}))
+      for (const r of list) rows.push(fromOld(r));
+
+  const missing = new Set([...recent.missing, ...old.missing]);
+  const warnings = missing.size
+    ? [
+        `일부 구 자료를 아직 못 받았어요(${[...missing].join(", ")}). 잠시 뒤 새로고침하면 채워져요.`,
+      ]
+    : [];
+  if (missing.size === SEOUL.length)
+    throw new Error(
+      "공공데이터 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.",
+    );
+  const updatedAt = new Date().toISOString();
+  const doc: Results = {
+    updatedAt,
+    complete: missing.size === 0,
+    results: Object.fromEntries(
+      MOVE_PERIODS.map((d) => [d, compute(rows, d, warnings, updatedAt)]),
+    ) as Results["results"],
+  };
+  await Promise.all([
+    recent.changed ? writeJson(KEY.recent, recentStore) : null,
+    old.changed ? writeJson(KEY.old, oldStore) : null,
+    doc.complete ? writeJson(KEY.results, doc) : null, // 빠진 구가 있는 결과는 저장하지 않음
+  ]);
+  return doc;
+}
+
+/* 서버 인스턴스 메모리: 결과 문서 + 진행 중인 재계산 (동시에 여러 번 돌지 않게) */
+let memo: { doc: Results; at: number } | null = null;
+let running: Promise<Results> | null = null;
+
+export function refreshSeoulMoves(): Promise<Results> {
+  running ??= rebuild()
+    .then((doc) => {
+      if (doc.complete || !memo?.doc.complete) memo = { doc, at: Date.now() };
+      return doc;
+    })
+    .finally(() => (running = null));
+  return running;
+}
+
+const ageMs = (doc: Results) => Date.now() - Date.parse(doc.updatedAt);
+
+/**
+ * 서울 구별 등락.
+ * 메모리 → 저장소(results.json) 순으로 찾아 바로 돌려주고, 3시간 지났으면 stale=true (호출한 쪽이 뒤에서 새로 계산).
+ * 아무것도 없을 때(처음 한 번)만 기다려서 계산한다.
+ */
+export async function getSeoulMoves(
+  days: MovePeriod,
+): Promise<{ data: SeoulMovesResponse; stale: boolean }> {
+  if (
+    !memo ||
+    (!memo.doc.complete && Date.now() - memo.at > 60_000) ||
+    Date.now() - memo.at > 5 * 60_000
+  ) {
+    const saved = await readJson<Results>(KEY.results);
+    if (
+      saved &&
+      (!memo || saved.updatedAt >= memo.doc.updatedAt || !memo.doc.complete)
+    )
+      memo = { doc: saved, at: Date.now() };
+  }
+  if (!memo) await refreshSeoulMoves();
+  const doc = memo!.doc;
+  return {
+    data: doc.results[days],
+    stale: !doc.complete || ageMs(doc) > STALE_MS,
+  };
+}
+
+/** 매일 새벽 Cron: 빠진 구가 없을 때까지 1분씩 쉬며 반복 (최대 약 4분) */
+export async function warmSeoulMoves(
+  budgetMs = 200_000,
+): Promise<{ complete: boolean; rounds: number; ms: number }> {
+  const started = Date.now();
+  for (let round = 1; ; round++) {
+    let complete = false;
+    try {
+      complete = (await refreshSeoulMoves()).complete;
+    } catch {
+      /* 다음 회차 */
+    }
+    if (complete || Date.now() - started > budgetMs)
+      return { complete, rounds: round, ms: Date.now() - started };
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
 }
