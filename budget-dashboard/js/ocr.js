@@ -718,8 +718,17 @@
     const cc = document.createElement('canvas');
     cc.width = Math.round(x1 * k); cc.height = Math.round((y1 - y0) * k);
     cc.getContext('2d').drawImage(src, 0, y0, x1, y1 - y0, 0, 0, cc.width, cc.height);
-    return cc.toDataURL('image/jpeg', 0.8);
+    // 긴 data: 주소를 표에 그대로 박으면(줄마다 수십 KB 글자) iPhone 이 그리다 말기도 해서 Blob 주소로
+    const du = cc.toDataURL('image/jpeg', 0.8);
+    try {
+      const b = atob(du.split(',')[1]), a = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+      const u = URL.createObjectURL(new Blob([a], { type: 'image/jpeg' }));
+      blobs.push(u);
+      return u;
+    } catch (e) { return du; }
   }
+  const blobs = [];
 
-  window.FreeOcr = { readImages, rereadAmount, thumb, get last() { return last; }, clear: () => { last = null; }, warm: () => worker().catch(() => {}) };
+  window.FreeOcr = { readImages, rereadAmount, thumb, get last() { return last; }, clear: () => { last = null; blobs.splice(0).forEach((u) => URL.revokeObjectURL(u)); }, warm: () => worker().catch(() => {}) };
 })();

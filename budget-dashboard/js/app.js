@@ -642,7 +642,7 @@
   function photoRow(t, i) {
     if (!photoOn || !rowImg(t)) return '';
     return `<tr class="xl-vf xl-photo${t.seen ? ' seen-row' : ''}" data-i="${i}"><td class="rn">${t.seen ? '👁' : '📷'}</td><td colspan="4">
-      <img class="vf-img" src="${t.thumb}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b class="${t.tag === '입금' ? 'in' : ''}">${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b> · ${esc(String(t.date || ''))}</span>${seenBox(t)}</div>
+      <img class="vf-img" decoding="async" src="${t.thumb}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b class="${t.tag === '입금' ? 'in' : ''}">${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b> · ${esc(String(t.date || ''))}</span>${seenBox(t)}</div>
     </td><td class="xl-f"></td></tr>`;
   }
   function photoBar() {
@@ -657,7 +657,7 @@
   function vfRow(t, i) {
     const img = rowImg(t) || t.vf.img;
     return `<tr class="xl-vf" data-i="${i}"><td class="rn vf-${t.vf.level}">${VF_ICON[t.vf.level]}</td><td colspan="4">
-      ${img ? `<img class="vf-img" src="${img}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b>${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b></span>${seenBox(t)}</div>` : ''}
+      ${img ? `<img class="vf-img" decoding="async" src="${img}" alt="캡처의 이 줄"><div class="photo-cmp"><span>표: <b>${esc(t.desc || '(이름 없음)')}</b> · <b>${t.tag === '입금' ? '+' : '-'}${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}원</b></span>${seenBox(t)}</div>` : ''}
       <div class="vf-chips">${t.vf.checks.map((c) => `<span class="vf-chip vf-${c.level}" title="${esc(c.msg)}">${VF_ICON[c.level]} ${esc(c.name)}${c.level !== 'ok' || c.show ? ` · ${esc(c.msg)}` : ''}</span>`).join('')}</div>
     </td><td class="xl-f"></td></tr>`;
   }
@@ -770,7 +770,7 @@
       const grade = bad ? '확인 필요' : warn ? '대체로 정확' : '정확';
       out.innerHTML = `<div class="vf-sum vf-${bad ? 'bad' : warn ? 'warn' : 'ok'}"><b>${score}점</b> · ${grade} — ✓ ${scanItems.length - bad - warn}건 · ! ${warn}건 · ✕ ${bad}건</div>
         <table class="vf-table"><thead><tr><th>사진 검사</th><th>결과</th></tr></thead><tbody>
-        ${img.map((c) => `<tr><td>${esc(c.name)}</td><td class="vf-${c.level}">${VF_ICON[c.level]} ${esc(c.msg)}${c.missed && c.missed.length ? c.missed.map(({ i, o }) => `<div class="vf-miss"><img class="vf-img" src="${FreeOcr.thumb([i])}" alt="놓친 줄"><small>${esc(o.t)}</small></div>`).join('') : ''}</td></tr>`).join('')}
+        ${img.map((c) => `<tr><td>${esc(c.name)}</td><td class="vf-${c.level}">${VF_ICON[c.level]} ${esc(c.msg)}${c.missed && c.missed.length ? c.missed.map(({ i, o }) => `<div class="vf-miss"><img class="vf-img" decoding="async" src="${FreeOcr.thumb([i])}" alt="놓친 줄"><small>${esc(o.t)}</small></div>`).join('') : ''}</td></tr>`).join('')}
         </tbody></table>
         <p class="hint">줄마다 아래에 캡처의 그 부분과 채점 결과가 붙어요. ✕·! 줄은 사진과 비교해 고친 뒤 저장하세요. 채점: 금액 재판독(두 방식으로 다시 읽기) · 금액 형식 · 입금/지출(글자 색) · 날짜 · 이름(가계부 기록) · 분류 · 중복.</p>`;
       renderScan();

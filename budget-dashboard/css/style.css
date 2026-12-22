@@ -347,11 +347,13 @@ body.dragging .drag-overlay { display: grid; }
 .fab.small { width: 46px; height: 46px; right: calc(max(18px, env(safe-area-inset-right)) + 5px); bottom: calc(88px + env(safe-area-inset-bottom)); background: var(--surface); color: var(--text); border: 1px solid var(--border); display: grid; place-items: center; }
 .fab[hidden] { display: none; }
 .scan-list { display: grid; gap: 10px; } /* 안쪽 스크롤 없이 창 전체가 한 번에 스크롤 */
-#scan.sheet { overflow-y: auto; overscroll-behavior: contain; } /* -webkit-overflow-scrolling 은 iOS 에서 입력 커서가 엇나가게 해서 뺌 */
+#scan.sheet { overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; } /* -webkit-overflow-scrolling 은 iOS 에서 입력 커서가 엇나가게 해서 뺌 */
 .sheet-foot { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--surface); padding: 10px 0 calc(18px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); border-top: 1px solid var(--border); z-index: 2; }
 .scan-list:empty { display: none; }
 #scan.sheet { width: min(780px, 100%); }
-.xl { border: 1px solid var(--xl-line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+/* 둥근 모서리로 잘라 내기(overflow:hidden)는 iPhone 에서 긴 표·사진이 아래쪽부터 안 그려지는 원인 → 자르지 않고 머리줄만 둥글게 */
+.xl { border: 1px solid var(--xl-line); border-radius: 10px; background: var(--surface); }
+.xl-tab { border-radius: 9px 9px 0 0; }
 .xl-tab { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; background: var(--xl-head); border-bottom: 2px solid var(--xl-green); font-size: 12px; color: var(--muted); }
 .xl-tab b { color: var(--xl-green); font-size: 13px; }
 .xl-scroll { overflow-x: auto; }
