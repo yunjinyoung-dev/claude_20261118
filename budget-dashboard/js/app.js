@@ -1021,6 +1021,7 @@
       ['특수', special, cmp(special, ra((x) => x.cat['특수']))],
       ['소비 − 고정 − 특수', s.spend - fixed - special, cmp(s.spend - fixed - special, ra((x) => x.spend - x.cat['고정'] - x.cat['특수']))],
       ['외식배달', s.cat['외식배달'], cmp(s.cat['외식배달'], ra((x) => x.cat['외식배달']))],
+      ['우주', s.cat['우주'] || 0, cmp(s.cat['우주'] || 0, ra((x) => x.cat['우주'] || 0))],
       ['월급', s.salary, cmp(s.salary, ra((x) => x.salary), false)],
       ['입금', s.income, cmp(s.income, ra((x) => x.income), false)],
       ['잔액', s.balance, '', s.balance < 0 ? 'neg' : 'pos'],
