@@ -60,6 +60,37 @@
     return { by, learned, keys };
   }
 
+  /** 예전에 사용자가 고쳐 저장한 원문과 같거나 거의 같은 것 (사진 인식은 매번 한두 글자·번호가 다르게 깨짐)
+   *  번호(4자리 이상)는 무시하고, 4글자 이상이면 1글자, 8글자 이상이면 2글자 차이까지 같은 것으로 봄 */
+  function learnedOf(k, dict) {
+    if (!k) return null;
+    const ex = dict.learned.get(k);
+    if (ex) return ex;
+    const sk = (x) => x.replace(/\d{4,}/g, '#');
+    const a = sk(k);
+    if (a.length < 4) return null;
+    const lim = a.length >= 8 ? 2 : 1;
+    let best = null, bd = 99;
+    for (const [kk, v] of dict.learned) {
+      const b = sk(kk);
+      if (Math.abs(b.length - a.length) > lim) continue;
+      const d = lev(a, b, lim);
+      if (d <= lim && d < bd) { bd = d; best = v; }
+    }
+    return best;
+  }
+  function lev(a, b, cap) {
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let mn = i;
+      for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < mn) mn = cur[j]; }
+      if (mn > cap) return cap + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
   /** 원문 이름 → {desc, tag, memo}
    *  ① 예전에 확정한 원문 → 그 사유·참고
    *  ② 같은 사유가 가계부에 있으면 그 사유 (참고는 60% 이상 같은 것만)
@@ -67,8 +98,8 @@
    *  ④ 업종 낱말(카페·식당·편의점…) → 외식배달,  ⑤ 그래도 모르면 미분류 */
   function classify(raw, sign, dict, transfers) {
     const k = norm(raw);
-    const l = dict.learned.get(k);
-    if (l) return { desc: l.desc, tag: l.tag, memo: '' };
+    const l = learnedOf(k, dict);
+    if (l) return { desc: l.desc, tag: l.tag, memo: '예전에 고친 대로' };
     const clean = String(raw).replace(/\(주\)|㈜|주식회사/g, '').replace(/^(?:토스페이|네이버페이|카카오페이|페이코)\s*/, '')
       .replace(/\s+\S+점$/, '').replace(/\(\s*\)/g, '').trim() || raw; // 지점명 떼기
     // 많이 쓴 사유는 60% 이상, 한두 번 쓴 사유는 업종 낱말과 어긋나지 않을 때만
@@ -400,7 +431,39 @@
     });
   }
 
+  /** 토스 '상세내역' 화면(거래 하나를 눌러 연 화면): 이름 · 큰 금액 · 결제일시 줄로 한 건 */
+  function parseDetail(lines, lidx, img) {
+    const all = lines.join('\n');
+    if (!/상세\s*내역/.test(all) || !/(?:결제|거래|입금|출금|이체)\s*일\s*시/.test(all)) return null;
+    let ai = -1, am = null;
+    for (let i = 0; i < lines.length; i++) { const m = /^\s*([+\-−–]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원\s*(?:\[금액 확인\])?\s*(?:\[회색\])?\s*$/.exec(lines[i]); if (m) { ai = i; am = m; break; } }
+    if (ai < 0) return null;
+    const dl = lines.find((l) => /(?:결제|거래|입금|출금|이체)\s*일\s*시/.test(l)) || '';
+    const dm = /(20\d{2})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})/.exec(dl);
+    let name = '', nli = -1;
+    for (let j = ai - 1; j >= 0 && j >= ai - 3; j--) {
+      const t = lines[j].replace(/^[^가-힣A-Za-z0-9]*(?:[<(){}\[\]|]+\s*)*/, '').replace(/\s*\(?[iⓘ]\)?\s*$/, '').trim();
+      if (!t || /상세\s*내역|숨기기|^해외$|^국내$/.test(t) || !/[가-힣A-Za-z]{2}/.test(t)) continue;
+      name = t; nli = lidx[j]; break;
+    }
+    const sign = am[1] ? (am[1] === '+' ? '+' : '-') : '';
+    const amount = +am[2].replace(/,/g, '');
+    if (!amount) return null;
+    const chk = /\[금액 확인\]/.test(lines[ai]);
+    const own = /\[회색\]/.test(lines[ai]) || /지출\s*합계에\s*(?:미포함|제외)/.test(all);
+    const dd = dm ? new Date(+dm[1], +dm[2] - 1, +dm[3]) : null;
+    const c = classify(name || '(이름 없음)', sign, dict, false);
+    const out = [{ date: iso(dd || fallbackDate || today), amount, desc: c.desc, tag: name ? c.tag : sign === '+' ? '입금' : '미분류',
+      memo: [own ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : c.memo, /해외/.test(all) ? '해외 결제' : '', dd ? '' : '날짜 확인', chk ? '금액 확인' : ''].filter(Boolean).join(' · '),
+      raw: name, voided: false, own, guessed: !dd, top: false, chk, wd: -1, autoMonth: false, h: null, detail: true, src: { amt: lidx[ai], name: nli } }];
+    out.forEach((t) => { t.img = img; });
+    out.H = [];
+    return out;
+  }
+
   function parseSeg(lines, lidx, img) {
+    const det = parseDetail(lines, lidx, img);
+    if (det) return det;
 
     // 1) 줄 → 토큰 (날짜 머리글 / 금액 / 이름 후보), 잡음은 버림
     const toks = [];
@@ -428,6 +491,8 @@
       if ((line.match(/[+\-−]?\d[\d,]*/g) || []).length >= 3 && !/[가-힣]{2}/.test(line) && !/\d\s*원/.test(line)) { if (!toks.some((x) => x.k === 'date')) calAt = toks.length; continue; } // 달력 숫자·일별 합계 줄 (첫 날짜 줄 위에서만 = 아래쪽 잡음 숫자 줄이 덮어쓰지 않게)
       const chk = /\[금액 확인\]/.test(line);
       if (chk) line = line.replace(/\s*\[금액 확인\]/, '');
+      const grey = /\[회색\]/.test(line); // 토스가 흐리게 보여 준 금액 = 지출에서 뺀 내역(내 계좌 간 이체 등)
+      if (grey) line = line.replace(/\s*\[회색\]/, '');
       const d = dateOf(line, today);
       const am = amountIn(line);
       if (d && !am) { toks.push({ k: 'date', d }); continue; }
@@ -440,7 +505,7 @@
         const clean = (x) => x.replace(TIME, '').replace(/\[?web발신\]?|승인|일시불|\d+개월|할부|체크|신용|\(\d{3,4}\)|\d{1,2}[./]\d{1,2}|누적.*$|잔액.*$/gi, '').replace(/[+\-−–]?\s*\d{1,3}(?:,\d{3})+원?/g, '').replace(/\(\s*\)/g, '').trim();
         const here = clean(line.slice(0, am.index)), after = clean(line.slice(am.index + am[0].length));
         const same = [here, after].find((x) => x && hasWord(x) && !STOP.test(x) && realName(x)) || '';
-        toks.push({ k: 'amt', sign, amount, same, d, cancel: /취소/.test(line), chk });
+        toks.push({ k: 'amt', sign, amount, same, d, cancel: /취소/.test(line), chk, grey });
         continue;
       }
       if (!hasWord(line) || LOGO.test(line) || STOP.test(line) || NOT_TX.test(line)) continue; // 달력 숫자·요일·탭·로고
@@ -527,13 +592,17 @@
       if (np.memo && (/^→/.test(np.memo) || !/→/.test(np.memo))) { // '이름 → 받는 곳' 또는 상품명만 ('카카오페이 충전 후 송금 | 케이뱅크 → 카카오페이 머니'의 화살표는 결제 수단이라 제외)
         const parts = np.memo.replace(/^→\s*/, '').split(/\s*(?:→|·)\s*/).filter(Boolean);
         const main = parts[0] || '';
-        if (realName(main) && !/^내\s/.test(main) && !SELF.test(main)) { memo = [np.name, ...parts.slice(1)].filter(Boolean).join(' · '); raw = main; }
+        // 내 통장에서 보낸 돈은 받는 곳이 사유 — 받는 곳 글자가 좀 깨져도(‘DB손02712’) 받는 곳을 씀 (깨진 이름은 검증에서 걸리고, 한 번 고치면 다음부터 학습)
+        const fromMine = /^내\s|계좌|통장/.test(np.name || '') || SELF.test(np.name || '');
+        if ((realName(main) || (fromMine && /^→/.test(np.memo) && main.replace(/\s/g, '').length >= 3)) && !/^내\s/.test(main) && !SELF.test(main)) { memo = [np.name, ...parts.slice(1)].filter(Boolean).join(' · '); raw = main; }
       }
+      // 내 계좌끼리 옮긴 돈: 토스가 회색으로 보여 주거나 '내 계좌 이체'로 적힌 줄 → 쓴 돈이 아니라 기본으로 저장 안 함
+      const own = t.grey || /^내\s*계좌\s*(?:간\s*)?이체/.test(np.name || '');
       const voided = np.voided || /^취소\b/.test(t.same || '');
       dd = dd || fallbackDate || today;
       const c = classify(raw || '(이름 없음)', sign, dict, signed);
       out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : sign === '+' ? '입금' : '미분류', // 이름을 못 읽어도 '+' 금액은 들어온 돈
-        memo: [voided ? '취소된 결제 (저장 안 함)' : '', c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, guessed: !!guessed, top, chk: !!t.chk, wd: !t.d && dd === cur ? curWd : -1, autoMonth: !t.d && (dd === cur ? curAuto : !!guessTop && !forced), h: !t.d && dd === cur ? curH : null, src: { amt: t.li, name: nameLi } });
+        memo: [voided ? '취소된 결제 (저장 안 함)' : '', own ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : '', own ? '' : c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, own, guessed: !!guessed, top, chk: !!t.chk, wd: !t.d && dd === cur ? curWd : -1, autoMonth: !t.d && (dd === cur ? curAuto : !!guessTop && !forced), h: !t.d && dd === cur ? curH : null, src: { amt: t.li, name: nameLi } });
     });
 
     out.forEach((t) => { t.img = img; });

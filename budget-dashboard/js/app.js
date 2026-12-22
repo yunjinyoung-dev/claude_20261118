@@ -535,7 +535,7 @@
   }
   function showScanResult(res) {
     scanItems = res.transactions.map((t) => ({ ...t, dup: findDup(t), on: true }));
-    scanItems.forEach((t) => { t.dupWeak = dupWeak(t); if ((t.dup && !t.dupWeak) || t.voided) t.on = false; }); // 이미 있는 내역·토스에서 취소된 결제는 체크 해제
+    scanItems.forEach((t) => { t.dupWeak = dupWeak(t); if ((t.dup && !t.dupWeak) || t.voided || t.own) t.on = false; }); // 이미 있는 내역·토스에서 취소된 결제는 체크 해제
     const st = $('#scan-status');
     const un = scanItems.filter((t) => t.tag === '미분류').length;
     st.className = scanItems.length ? 'status info' : 'status';
@@ -683,16 +683,20 @@
           const rr = await FreeOcr.rereadAmount(t.src.amt);
           const agree = rr.filter((v) => v === amt).length;
           const other = rr.find((v) => v != null && v !== amt);
-          if (other != null) checks.push({ name: '금액 재판독', level: 'bad', msg: `다시 읽으니 ${won(other)}` });
+          const wl = L.lines[t.src.amt];
+          if (other != null && wl && wl.wfix && String(other).length < String(amt).length) checks.push({ name: '금액 재판독', level: 'warn', msg: `작게 다시 읽으면 ${won(other)}이지만 금액 글자 폭은 ${won(amt)} 자릿수에 맞음 — 사진과 비교` });
+          else if (other != null) checks.push({ name: '금액 재판독', level: 'bad', msg: `다시 읽으니 ${won(other)}` });
           else if (agree) checks.push({ name: '금액 재판독', level: 'ok', msg: `${agree}번 다시 읽어도 ${won(amt)}` });
           else checks.push({ name: '금액 재판독', level: 'warn', msg: '다시 읽지 못함 — 사진과 비교해 주세요' });
         }
-        // ② 금액 형식
+        // ② 금액 형식 (+ 글자 폭 검산: 같은 사진 금액들의 한 글자 폭으로 자릿수가 맞는지)
+        const ln0 = L && t.src && L.lines[t.src.amt];
         if (!Number.isFinite(amt) || amt <= 0) checks.push({ name: '금액 형식', level: 'bad', msg: '숫자가 아님' });
-        else if (t.chk) checks.push({ name: '금액 형식', level: 'bad', msg: '쉼표 자리가 이상해 추정한 값' });
-        else checks.push({ name: '금액 형식', level: 'ok', msg: '정상' });
+        else if (t.chk) checks.push({ name: '금액 형식', level: 'bad', msg: ln0 && ln0.wbad ? '사진 속 금액 글자 폭과 읽은 자릿수가 안 맞음 — 숫자를 빠뜨렸을 수 있음' : '쉼표 자리가 이상해 추정한 값' });
+        else if (ln0 && ln0.wfix) checks.push({ name: '금액 형식', level: 'warn', msg: '처음 읽은 자릿수가 글자 폭과 안 맞아 크게 다시 읽어 고친 값 — 사진과 비교' });
+        else checks.push({ name: '금액 형식', level: 'ok', msg: '정상 (글자 폭과 자릿수도 맞음)' });
         // ③ 부호 (토스: 파란 글씨 = 들어온 돈)
-        const ln = L && t.src && L.lines[t.src.amt];
+        const ln = ln0;
         if (ln && ln.blue != null) {
           const inc = t.tag === '입금';
           checks.push(ln.blue === inc ? { name: '입금/지출', level: 'ok', msg: inc ? '파란 글씨 = 입금' : '검은 글씨 = 지출' }
@@ -709,16 +713,18 @@
         // ⑤ 이름
         const nm = String(t.desc || '').trim();
         const e = dict.by.get(norm(nm));
-        if (!nm || /[ㄱ-ㅣ]/.test(nm) || (nm.match(/[가-힣A-Za-z]/g) || []).length < 2) checks.push({ name: '이름', level: 'bad', msg: '글자가 깨졌거나 비어 있음' });
+        if (t.own) { /* 내 계좌 간 이체: 기본 저장 안 함 — 이름·분류 검사는 생략 */ }
+        else if (!nm || /[ㄱ-ㅣ]/.test(nm) || (nm.match(/[가-힣A-Za-z]/g) || []).length < 2) checks.push({ name: '이름', level: 'bad', msg: '글자가 깨졌거나 비어 있음' });
         else if (e) checks.push({ name: '이름', level: 'ok', msg: `가계부에 ${e.n}번`, show: true });
         else checks.push({ name: '이름', level: 'warn', msg: '처음 보는 이름 — 사진과 비교' });
         // ⑥ 분류·중복·취소
-        if (t.tag === '미분류') checks.push({ name: '분류', level: 'warn', msg: '미분류' });
+        if (t.tag === '미분류' && !t.own) checks.push({ name: '분류', level: 'warn', msg: '미분류' });
         if (t.conflict) checks.push({ name: '겹친 사진', level: 'bad', msg: `다른 사진에선 ${won(t.conflict)}으로 읽힘 — 사진 보고 금액 확인` });
         if (t.dup) checks.push({ name: '중복', level: 'warn', msg: t.dupWeak ? `같은 날 같은 금액이 가계부에 있음(${t.dup.desc || '이름 없음'}) — 이름이 달라 체크는 둠` : '이미 있는 내역 같음' });
         if (t.voided) checks.push({ name: '취소', level: 'warn', msg: '토스에서 취소된 결제 — 저장 안 함' });
+        if (t.own) checks.push({ name: '내 계좌 이체', level: 'warn', msg: '토스가 회색(지출 제외)으로 보여 준 내 계좌 간 이체 — 기본은 저장 안 함, 필요하면 체크' });
         let level = checks.some((c) => c.level === 'bad') ? 'bad' : checks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
-        if (t.voided && level === 'bad') level = 'warn'; // 취소된 결제는 저장하지 않으니 고칠 필요 없음
+        if ((t.voided || (t.own && !t.on)) && level === 'bad') level = 'warn'; // 취소된 결제는 저장하지 않으니 고칠 필요 없음
         t.vf = { level, checks, img: L && t.src ? FreeOcr.thumb([t.src.amt, t.src.name].filter((x) => x >= 0)) : '' };
         done++;
         out.querySelector('p').innerHTML = `<span class="spinner" aria-hidden="true"></span> 검증 중… ${done}/${scanItems.length}`;
@@ -738,9 +744,11 @@
         img.push({ name: '놓친 금액 줄', level: missed.length ? 'bad' : 'ok', msg: missed.length ? `${missed.length}줄 — 아래 그림 확인` : '없음', missed });
         // 로고는 있는데 표에 없는 거래 줄: 토스는 거래마다 왼쪽에 로고가 있음 → 글자를 못 읽어 통째로 빠진 거래를 잡음
         {
+          // 거래가 아닌 알림 줄('13건 캐시백 가능한 내역 받기', 혜택·쿠폰 배너)도 로고가 있음 → 빠진 거래로 치지 않음
+          const BANNER = /^\s*\d+\s*건\s*$|캐시백\s*가능|받기\s*$|쿠폰|혜택\s*받|포인트\s*받|이벤트|광고/;
           const usedAny = new Set(scanItems.concat(scanDropped).flatMap((t) => (t.src ? [t.src.amt, t.src.name] : [])));
           const hs = (L.marks || []).map((m) => m.bbox.y1 - m.bbox.y0).sort((x, y) => x - y), mh = hs[hs.length >> 1] || 0;
-          const lone0 = (L.marks || []).filter((m) => !L.lines.some((o, i) => o.c === m.c && Math.min(o.bbox.y1, m.bbox.y1) - Math.max(o.bbox.y0, m.bbox.y0) > 0 && (usedAny.has(i) || o.cutT || /취소/.test(o.t))));
+          const lone0 = (L.marks || []).filter((m) => !L.lines.some((o, i) => o.c === m.c && Math.min(o.bbox.y1, m.bbox.y1) - Math.max(o.bbox.y0, m.bbox.y0) > 0 && (usedAny.has(i) || o.cutT || /취소/.test(o.t) || BANNER.test(o.t))));
           const lone = lone0.filter((m) => m.bbox.y1 - m.bbox.y0 >= mh * 0.85), part = lone0.filter((m) => m.bbox.y1 - m.bbox.y0 < mh * 0.85); // 덜 보이는 로고 = 제목·탭 밑에 걸린 줄
           if (L.marks && L.marks.length) img.push({ name: '로고만 있는 줄', level: lone.length ? 'bad' : 'ok', msg: lone.length ? `${lone.length}줄 — 거래 로고는 있는데 표에 없음, 아래 그림 확인` : `거래 로고 ${L.marks.length - part.length}개 모두 표에 있음`, missed: lone.map((m) => ({ i: m, o: { t: '' } })) });
           if (part.length) img.push({ name: '반쯤 가린 줄', level: 'warn', msg: `화면 위·아래에 걸려 반만 보이는 거래 ${part.length}줄 — 다른 사진에 온전히 있는지 그림 확인`, missed: part.map((m) => ({ i: m, o: { t: '' } })) });

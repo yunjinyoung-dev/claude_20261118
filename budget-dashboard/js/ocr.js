@@ -218,6 +218,23 @@
       }
       return ink > 20 ? blue / ink > 0.35 : null;
     };
+    /** 금액 글자가 흐린 회색인지 (토스: 내 계좌 간 이체 등 '지출에서 뺀' 내역). 글자 중 가장 진한 쪽 30%의 밝기로 판단 */
+    const isGrey = (l) => {
+      const src = c.color; if (!src) return false;
+      const bx = l.bbox, sx = Math.max(bx.x0, edge - 2), wd = bx.x1 - sx, ht = bx.y1 - bx.y0;
+      if (wd < 4 || ht < 4) return false;
+      const d = src.getContext('2d', { willReadFrequently: true }).getImageData(sx, bx.y0, wd, ht).data;
+      const v = [];
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+        if (c.dark ? lum > 70 : lum < 200) v.push(lum);
+      }
+      if (v.length < 40) return false;
+      v.sort((a, b) => (c.dark ? b - a : a - b));
+      const k = Math.max(5, Math.round(v.length * 0.3));
+      let m = 0; for (let i = 0; i < k; i++) m += v[i]; m /= k;
+      return c.dark ? m < 165 : m > 110; // 진한 글씨: 밝은 화면 ≈ 40~70, 어두운 화면 ≈ 220 이상
+    };
     quiet = true;
     try {
       for (const l of lines) {
@@ -315,6 +332,7 @@
             // 공백으로 쪼개진 앞자리('1 4,466')가 앞 잡음('-111 -1')에 붙어 있으면 위 정규식이 이미 합쳐 줌
             t = (blue ? '+' : '-') + num + '원';
           }
+          if (!blue && isGrey(l)) t += ' [회색]';
         }
         const tw = ws.filter((x) => !useEdge || x.bbox.x0 >= edge - 6);
         const tb = tw.length ? { x0: Math.min(...tw.map((x) => x.bbox.x0)), y0: Math.min(...tw.map((x) => x.bbox.y0)), x1: Math.max(...tw.map((x) => x.bbox.x1)), y1: Math.max(...tw.map((x) => x.bbox.y1)) } : l.bbox;
@@ -366,7 +384,7 @@
           const t7 = String((await w.recognize(cc)).data.text || '').trim();
           if (window.__ocrDbg) { (window.__crops = window.__crops || []).push(cc.toDataURL()); console.log('edge t7', t7); }
           const m7 = /(\d{1,2})\s?일\s*([월화수목금토일])\s?\S{0,2}\s*$/.exec(t7); // '16일 수요'처럼 끝이 잘린 날짜 줄
-          if (/^\D{0,2}\d{1,2}\s?[:;.]\s?\d{2}(?!\d)/.test(t7) || /^\D{0,2}\d{1,2}\s?[:;]\s?\d{2}/.test(o.t) || /(?:혜택|토스페이|증권|전체)/.test(t7)) { o.left = null; continue; } // 상태 표시줄 시계('10:20')·탭 메뉴
+          if (/^\D{0,2}\d{1,2}\s?[:;.]\s?\d{2}(?!\d)/.test(t7) || /^\D{0,2}\d{1,2}\s?[:;]\s?\d{2}/.test(o.t) || /(?:혜택|토스페이|증권|전체)/.test(t7) || /\d\s*건|캐시백|받기|쿠폰|%/.test(o.t + ' ' + t7)) { o.left = null; continue; } // 상태 표시줄 시계('10:20')·탭 메뉴
           if (DH2.test(t7) && DH2.exec(t7).index <= 6) o.t = t7;
           else if (m7 && m7.index <= 6) o.t = m7[1] + '일 ' + m7[2] + '요일';
           // 못 읽은 날짜 줄로 남기는 건 '요일·N일'이 보이거나, 거래 줄들 사이(첫 로고 아래)의 짧은 줄일 때만 (위쪽 달력·탭·요약 칸은 제외)
@@ -413,7 +431,7 @@
           if (window.__ocrDbg) console.log('edge t8', b0, b1, t7);
           const m7 = /(\d{1,2})\s?일\s*([월화수목금토일])\s?\S{0,2}\s*$/.exec(t7);
           let t = null;
-          if (/^\D{0,2}\d{1,2}\s?[:;.]\s?\d{2}(?!\d)/.test(t7) || /혜택|토스페이|증권|전체|금액|사용|내역|합계/.test(t7)) continue;
+          if (/^\D{0,2}\d{1,2}\s?[:;.]\s?\d{2}(?!\d)/.test(t7) || /혜택|토스페이|증권|전체|금액|사용|내역|합계|\d\s*건|캐시백|받기|쿠폰|%/.test(t7)) continue; // 시계·탭·알림 배너('11건 캐시백 가능한 내역')
           if (DH3.test(t7) && DH3.exec(t7).index <= 6) t = t7;
           else if (m7 && m7.index <= 6) t = m7[1] + '일 ' + m7[2] + '요일';
           else if (/요일|^\S{0,3}\s*\d{1,2}\s*일(?:\s|$)/.test(t7)) t = '[날짜 줄 못 읽음]';
@@ -484,7 +502,10 @@
         const d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data, ww = x1 - x0;
         // 줄 가운데에서 이어지는 잉크 띠만 잼 (위아래 다른 줄 글자가 상자 안에 걸려도 섞이지 않게)
         const hh = y1 - y0, on = new Uint8Array(hh);
-        for (let y = 0; y < hh; y++) { let n = 0; for (let x = 0; x < ww; x++) if (d[(y * ww + x) * 4] < 140) n++; on[y] = n >= 2 ? 1 : 0; }
+        // 잉크 기준은 그 줄의 가장 진한 색에 맞춤 (토스가 '지출 제외'로 흐리게 보여 주는 회색 금액도 높이를 제대로 재게)
+        let lo = 255; for (let i = 0; i < d.length; i += 4) if (d[i] < lo) lo = d[i];
+        const thr = lo < 90 ? 140 : Math.min(225, (lo + 255) / 2);
+        for (let y = 0; y < hh; y++) { let n = 0; for (let x = 0; x < ww; x++) if (d[(y * ww + x) * 4] < thr) n++; on[y] = n >= 2 ? 1 : 0; }
         const mid = Math.round((o.bbox.y0 + o.bbox.y1) / 2) - y0;
         let seed = -1;
         for (let k = 0; k < hh && seed < 0; k++) { if (on[mid + k]) seed = mid + k; else if (mid - k >= 0 && on[mid - k]) seed = mid - k; }
@@ -498,6 +519,43 @@
         return top < 0 ? 0 : bot - top + 1;
       };
       amtL.forEach((o) => { o.inkH = inkH(o); });
+      // 글자 폭 검산: 같은 사진의 금액 줄들로 '한 글자 폭'을 맞춘 뒤, 읽은 글자 수에 비해 상자가 넓거나 좁으면
+      //  숫자를 빠뜨리거나 더 읽은 것('-7,300원' → '-300원') → 크게 다시 읽고, 그래도 안 맞으면 [금액 확인]
+      const WT = { '1': 0.72, ',': 0.42, '-': 0.62, '+': 0.9, '원': 1.6 };
+      const wOf = (t) => { const m = /^([+\-])([\d,]+)원/.exec(t); return m ? [...(m[1] + m[2] + '원')].reduce((a, ch) => a + (WT[ch] || 1), 0) : 0; };
+      const fit = amtL.map((o) => ({ o, wt: wOf(o.t), px: o.bbox.x1 - o.bbox.x0 })).filter((x) => x.wt > 0 && x.px > 10);
+      if (fit.length >= 3) {
+        const ks = fit.map((x) => x.px / x.wt).sort((a, b) => a - b), k = ks[ks.length >> 1];
+        if (window.__ocrDbg) console.log('edge wfit', k.toFixed(1), JSON.stringify(fit.map((x) => [x.o.t, (x.px / x.wt / k).toFixed(2)])));
+        quiet = true;
+        try {
+          for (const x of fit) {
+            const r = x.px / x.wt / k;
+            if (r >= 0.86 && r <= 1.16) continue;
+            const sign = x.o.t[0], tail = x.o.t.replace(/^[+\-][\d,]+원/, '');
+            let best = null;
+            for (const [src, sc] of [[c.raw || c, 2], [c.raw || c, 3], [c, 2.5]]) {
+              const b = x.o.bbox, cw = b.x1 - b.x0 + 20, ch = b.y1 - b.y0 + 14, pad = 16;
+              const cc = document.createElement('canvas');
+              cc.width = Math.round(cw * sc) + pad * 2; cc.height = Math.round(ch * sc) + pad * 2;
+              const g2 = cc.getContext('2d');
+              g2.fillStyle = '#fff'; g2.fillRect(0, 0, cc.width, cc.height);
+              g2.drawImage(src, Math.max(0, b.x0 - 10), Math.max(0, b.y0 - 7), cw, ch, pad, pad, Math.round(cw * sc), Math.round(ch * sc));
+              if (src === c.raw) stretch(cc);
+              await w.setParameters({ tessedit_pageseg_mode: '7' });
+              const rr = await w.recognize(cc);
+              if (window.__ocrDbg) console.log("edge wre", sc, src === c.raw, JSON.stringify(rr.data.text));
+              const ms = [...wonFix(String(rr.data.text || '')).matchAll(/(\d[\d,.\s]*?\d|\d)\s*원/g)];
+              const num = ms.length ? ms[ms.length - 1][1].replace(/\s/g, '').replace(/[.,]+/g, ',') : ''; // '7,.300' · '7.300' → 7,300
+              if (!/^\d{1,3}(?:,\d{3})*$/.test(num)) continue;
+              const r2 = x.px / wOf(sign + num + '원') / k;
+              if (r2 >= 0.86 && r2 <= 1.16 && (!best || Math.abs(r2 - 1) < Math.abs(best.r - 1))) best = { num, r: r2 };
+            }
+            if (best) { x.o.t = sign + best.num + '원' + tail; x.o.wfix = true; }
+            else if (!/\[금액 확인\]/.test(x.o.t)) { x.o.t += ' [금액 확인]'; x.o.wbad = true; }
+          }
+        } finally { quiet = false; await w.setParameters({ tessedit_pageseg_mode: '4' }); }
+      }
       const hs = amtL.map((o) => o.inkH).sort((a, b) => a - b), med = hs[hs.length >> 1];
       if (window.__ocrDbg) console.log("edge cut", med, JSON.stringify(amtL.map((o) => [o.t, o.inkH, !!o.edgeTouch, Math.round(o.bbox.x0), Math.round(o.bbox.x1)])));
       c.cuts = amtL.filter((o) => o.inkH < med * 0.75 || (o.edgeTouch && o.inkH < med * 0.97));
