@@ -121,10 +121,77 @@
     if (st.target >= 0) pref.target = st.target;
     if (Array.isArray(st.trackers)) pref.trackers = st.trackers.slice();
   }
+  /** 서버 요청. 로그인이 안 돼 있으면(401) 잠금 화면을 띄움 */
+  async function api(url, opts) {
+    const r = await fetch(url, opts);
+    if (r.status !== 401) return r;
+    const b = await r.json().catch(() => ({}));
+    lock(b.error === 'setup' ? 'setup' : 'login');
+    throw Object.assign(new Error('비밀번호를 입력해 주세요'), { locked: true });
+  }
+  let lockMode = '';
+  function lock(mode) {
+    lockMode = mode;
+    // 잠기면 이 기기에 남은 사본도 지움
+    data = null; etag = ''; S = null;
+    localStorage.removeItem(LS_DATA); localStorage.removeItem(LS_DATA + ':etag');
+    $$('dialog[open]').forEach((d) => d.close());
+    boot();
+    $('#empty').hidden = true;
+    const f = $('#lock-form'), setup = mode === 'setup';
+    f.reset();
+    $('#lock-title').textContent = setup ? '비밀번호 정하기' : '비밀번호 입력';
+    $('#lock-hint').textContent = setup ? '설정 코드를 넣고, 앞으로 쓸 비밀번호를 정해 주세요 (6자 이상).' : '이 기기에서 한 번만 입력하면 계속 열려요.';
+    f.code.closest('label').hidden = f.again.closest('label').hidden = !setup;
+    f.code.required = f.again.required = setup;
+    f.password.autocomplete = setup ? 'new-password' : 'current-password';
+    $('#lock-forgot').hidden = setup;
+    $('#lock-msg').textContent = '';
+    $('#lock').hidden = false;
+  }
+  const authMsg = (r, b) => ({
+    wrong: `맞지 않아요 (${b.left}번 더 틀리면 10분 잠겨요)`, locked: `여러 번 틀려서 잠겼어요. ${b.minutes}분 뒤에 다시 해 주세요`,
+    short: '비밀번호는 6자 이상이어야 해요', used: '이미 쓴 설정 코드예요',
+  }[b.error] || `서버 오류 (HTTP ${r.status})`);
+  async function authPost(body) {
+    const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error('서버에 연결할 수 없어요'); });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(authMsg(r, b));
+  }
+  function wireLock() {
+    const f = $('#lock-form');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('#lock-msg'), btn = f.querySelector('[type=submit]'), setup = lockMode === 'setup';
+      if (setup && f.password.value !== f.again.value) { msg.textContent = '두 비밀번호가 서로 달라요'; return; }
+      msg.textContent = ''; btn.disabled = true;
+      try {
+        await authPost(setup ? { op: 'setup', code: f.code.value, password: f.password.value } : { op: 'login', password: f.password.value });
+        f.reset();
+        $('#lock').hidden = true;
+        await pull();
+        if ($('#lock').hidden) boot();
+      } catch (err) { msg.textContent = err.message; }
+      btn.disabled = false;
+    });
+    $('#lock-forgot').addEventListener('click', () => lock('setup'));
+    const c = $('#pw-form');
+    c.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = $('#pw-msg');
+      if (c.next.value !== c.again.value) { msg.textContent = '새 비밀번호 두 개가 서로 달라요'; return; }
+      msg.textContent = '바꾸는 중…';
+      try { await authPost({ op: 'change', password: c.password.value, next: c.next.value }); c.reset(); msg.textContent = ''; toast('비밀번호를 바꿨어요 — 다른 기기는 새 비밀번호로 다시 열어야 해요'); }
+      catch (err) { msg.textContent = err.message; }
+    });
+    $('#lock-now').addEventListener('click', async () => {
+      try { await authPost({ op: 'logout' }); lock('login'); } catch (err) { toast(err.message); }
+    });
+  }
   async function pull(quiet) {
     if (!quiet) setSync('loading');
     try {
-      const r = await fetch('/api/data', { headers: etag && data ? { 'If-None-Match': etag } : {}, cache: 'no-store' });
+      const r = await api('/api/data', { headers: etag && data ? { 'If-None-Match': etag } : {}, cache: 'no-store' });
       if (r.status === 304) { setSync('ok', savedLabel()); return false; }
       if (r.status === 404) { setSync('ok', '서버에 데이터 없음'); return false; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -133,6 +200,7 @@
       setSync('ok', savedLabel());
       return true;
     } catch (e) {
+      if (e.locked) { setSync('idle'); return false; }
       console.warn('pull 실패', e);
       setSync(data ? 'offline' : 'error', data ? savedLabel() : '서버에 연결할 수 없습니다');
       return false;
@@ -140,7 +208,7 @@
   }
   async function push(d) {
     setSync('loading', '서버에 저장 중');
-    const r = await fetch('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+    const r = await api('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
     if (!r.ok) throw new Error('서버 저장 실패 (HTTP ' + r.status + ')');
     const res = await r.json();
     d.meta.savedAt = res.savedAt;
@@ -184,7 +252,7 @@
       status.textContent = '서버에 저장 중…';
       // 원본 엑셀도 그대로 보관 → 내보낼 때 이 파일에 웹 입력분을 끼워 넣음
       if (/\.xlsx$/i.test(file.name)) {
-        const r = await fetch('/api/data?original=1', { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf }).catch(() => null);
+        const r = await api('/api/data?original=1', { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf }).catch(() => null);
         if (r && r.ok) next.meta.original = { name: file.name, size: buf.byteLength, at: next.meta.at };
         else console.warn('원본 엑셀 보관 실패', r && r.status);
       }
@@ -326,7 +394,7 @@
   /** 서버에 한 건 반영 후 이 기기 사본도 같게 맞춤 */
   async function txOp(op, payload) {
     setSync('loading', '저장 중');
-    const r = await fetch('/api/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...payload }) })
+    const r = await api('/api/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...payload }) })
       .catch(() => { throw new Error('서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.'); });
     if (!r.ok) throw new Error('저장 실패 (HTTP ' + r.status + ')');
     const res = await r.json();
@@ -435,7 +503,7 @@
     const web = data.tx.filter((t) => t.src === 'web');
     const edits = data.xlEdits || {};
     const nEd = Object.keys(edits).length;
-    const r = await fetch('/api/data?original=1', { cache: 'no-store' }).catch(() => null);
+    const r = await api('/api/data?original=1', { cache: 'no-store' }).catch(() => null);
     if (!r || r.status === 404) { toast('보관된 원본 엑셀이 없어요. 엑셀을 한 번 다시 올려 주세요'); return; }
     if (!r.ok) throw new Error('원본을 받지 못했어요 (HTTP ' + r.status + ')');
     const buf = await r.arrayBuffer();
@@ -581,7 +649,7 @@
     st.innerHTML = `<span class="spinner"></span>캡처 ${files.length}장 읽는 중… 보통 10~40초 걸려요`;
     try {
       const images = await prepareImages(files);
-      const r = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }) })
+      const r = await api('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }) })
         .catch(() => { throw new Error('서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.'); });
       const res = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -1430,6 +1498,7 @@
     drop.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); const f = e.dataTransfer.files[0]; if (f) importFile(f); });
 
     wireDrill();
+    wireLock();
     $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (!b) return; pref.tab = b.dataset.tab; savePref(); render(); });
     $('#period-bar').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; pref.period = b.dataset.p; savePref(); render(); });
     $('#month-select').addEventListener('change', (e) => { pref.month = e.target.value; savePref(); renderMonth(); });
@@ -1616,5 +1685,5 @@
   applySettings();
   applyTheme();
   boot(); // 이 기기 사본으로 먼저 그리고
-  pull().then((changed) => { if (changed || !data) boot(); }); // 서버 최신본 받아서 다시 그림
+  pull().then((changed) => { if ($('#lock').hidden && (changed || !data)) boot(); }); // 서버 최신본 받아서 다시 그림
 })();

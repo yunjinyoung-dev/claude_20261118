@@ -4,6 +4,7 @@
 // Claude(Anthropic API)로 읽습니다. Vercel 환경 변수 ANTHROPIC_API_KEY 가 필요합니다.
 // 여러 해 가계부에서 뽑은 패턴(사유별 참고 비율·보통 금액·매달 반복·예전 캡처 원문)을 함께 보내
 // 이 집 표기와 분류를 따르게 하고, 애매한 것은 '미분류'로 둡니다.
+import { requireAuth } from './_auth.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { get } from '@vercel/blob';
 
@@ -143,7 +144,7 @@ ${p.learned || '(아직 없음)'}`;
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return res.status(405).end(); }
-  if (process.env.BUDGET_PASSCODE && req.headers['x-passcode'] !== process.env.BUDGET_PASSCODE) return res.status(401).json({ error: 'passcode' });
+  if (!(await requireAuth(req, res))) return;
   if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ error: 'no-key', message: 'Vercel 환경 변수에 ANTHROPIC_API_KEY 가 없어요' });
   try {
     const body = await readJson(req);

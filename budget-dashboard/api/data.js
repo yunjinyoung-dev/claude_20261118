@@ -6,18 +6,14 @@
 //                   원본 엑셀로 내보낼 때 그 칸만 바꾸고, 엑셀을 다시 올려도 고친 내용을 유지함
 //                   서버의 최신본에 적용하므로 아이폰·아이패드에서 동시에 입력해도 서로 덮어쓰지 않음
 // GET/PUT /api/data?original=1 → 마지막으로 올린 원본 엑셀(xlsx) 그대로. 내보낼 때 이 파일에 웹 입력분을 끼워 넣음
-// 접근 제한은 Vercel 배포 보호(Vercel 로그인)로 합니다. BUDGET_PASSCODE 가 설정돼 있으면 x-passcode 헤더도 확인합니다.
+// 접근 제한: 비밀번호로 로그인한 쿠키가 있어야 합니다 (_auth.js).
 import { get, put } from '@vercel/blob';
+import { requireAuth } from './_auth.js';
 
 const PATH = 'budget/data.json';
 const ORIGINAL = 'budget/original.xlsx';
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MAX = 4 * 1024 * 1024;
-
-function passOk(req) {
-  const need = process.env.BUDGET_PASSCODE;
-  return !need || req.headers['x-passcode'] === need;
-}
 
 const CATS = ['고정', '일반', '외식배달', '우주', '특수', '여행', '미분류', '입금'];
 function cleanTx(t) {
@@ -76,7 +72,7 @@ async function readBody(req) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  if (!passOk(req)) return res.status(401).json({ error: 'passcode' });
+  if (!(await requireAuth(req, res))) return;
   try {
     const original = /[?&]original=1\b/.test(req.url || '');
     if (original && req.method === 'GET') {

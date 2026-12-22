@@ -483,3 +483,12 @@ button.sum-cell:active { background: var(--grid); }
 #year-stats { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
 #year-stats .sum-cell { padding-left: 12px; }
 #year-stats .sum-val { font-size: 16px; }
+
+/* 비밀번호 잠금 */
+.lock { position: fixed; inset: 0; z-index: 250; background: var(--bg); display: grid; place-items: center; padding: 24px; overflow-y: auto; }
+.lock[hidden], .lock label[hidden], .lock button[hidden] { display: none; }
+.lock-box { width: min(360px, 100%); display: grid; gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 24px; }
+.lock-box h2 { font-size: 20px; }
+.lock-box .btn { height: 48px; justify-content: center; }
+.lock-box p { margin: 0; }
+.linkish { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; padding: 8px; cursor: pointer; }
