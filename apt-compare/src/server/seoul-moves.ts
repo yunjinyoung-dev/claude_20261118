@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { recentMonths, todayKST } from "@/domain/dates";
 import {
   computeMoves,
@@ -97,7 +98,19 @@ async function seoulRowsCached(today: string) {
   return data;
 }
 
-export async function getSeoulMoves(
+/**
+ * 계산 결과를 Next 데이터 캐시(배포·서버 인스턴스가 바뀌어도 유지)에 30분 보관.
+ * 30분이 지나면 일단 이전 결과를 바로 주고 뒤에서 새로 계산한다 → 처음 여는 사람도 기다리지 않음.
+ */
+export const getSeoulMoves = (days: MovePeriod) =>
+  unstable_cache(() => computeSeoulMoves(days), ["seoul-moves-v1", String(days)], {
+    revalidate: 30 * 60,
+    tags: [movesTag(days)],
+  })();
+
+export const movesTag = (days: MovePeriod) => `seoul-moves-${days}`;
+
+async function computeSeoulMoves(
   days: MovePeriod,
 ): Promise<SeoulMovesResponse> {
   const today = todayKST();

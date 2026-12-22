@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { formatManwon, formatPercent } from "@/domain/format";
-import { PYEONG_RANGES, pyeongType } from "@/domain/finder";
+import { HOUSEHOLD_RANGES, PYEONG_RANGES, pyeongType, type Range } from "@/domain/finder";
 import { MOVES_FORMULA, summarizeDistricts, type Move } from "@/domain/metrics/moves";
 import type { SeoulMovesResponse } from "@/server/seoul-moves";
 import { FormulaTip } from "@/components/ui/FormulaTip";
@@ -18,25 +18,23 @@ const PERIODS = [
 ] as const;
 const PAGE = 30;
 const GU_PAGE = 20;
-const PY_ITEMS = [["", "전체"], ...PYEONG_RANGES.map((r) => [r.key, r.label] as const)] as const;
-const HH_ITEMS = [
-  ["", "전체"],
-  ["300", "300세대↑"],
-  ["500", "500세대↑"],
-  ["1000", "1,000세대↑"],
-  ["2000", "2,000세대↑"],
-] as const;
+const PY_ITEMS = PYEONG_RANGES.map((r) => [r.key, r.label] as const);
+/** 세대수 구간 (여러 개 고르기) */
+const HH_LABEL: Record<string, string> = { "0-300": "300 미만", "300-500": "300~499", "500-1000": "500~999", "1000-2000": "1,000~1,999", "2000-": "2,000 이상" };
+const HH_ITEMS = HOUSEHOLD_RANGES.map((r) => [r.key, HH_LABEL[r.key] ?? r.label] as const);
 
-/** 평형(공급 기준)·세대수 조건 */
-function matches(m: Move, py: string, hh: number) {
-  if (py) {
-    const r = PYEONG_RANGES.find((x) => x.key === py);
-    const p = pyeongType(m.exclusiveArea);
-    if (r && (p < r.min || (r.max != null && p >= r.max))) return false;
-  }
-  if (hh && (m.households == null || m.households < hh)) return false;
+const inRange = (v: number, r: Range) => v >= r.min && (r.max == null || v < r.max);
+/** 고른 평형 중 하나 AND 고른 세대수 구간 중 하나 (아무것도 안 고르면 전체) */
+function matches(m: Move, py: Range[], hh: Range[]) {
+  if (py.length && !py.some((r) => inRange(pyeongType(m.exclusiveArea), r))) return false;
+  if (hh.length && (m.households == null || !hh.some((r) => inRange(m.households!, r)))) return false;
   return true;
 }
+/** URL "20,30" → 알려진 키만, 목록 순서대로 */
+const pickKeys = (raw: string | null, ranges: Range[]) => {
+  const set = new Set((raw ?? "").split(","));
+  return ranges.filter((r) => set.has(r.key));
+};
 
 const dot = (iso: string) => iso.slice(2).replaceAll("-", ".");
 const signed = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${formatPercent(Math.abs(r))}`;
@@ -50,9 +48,20 @@ export function MovesView() {
   const days = ([1, 7, 30] as const).find((d) => String(d) === params.get("days")) ?? 1;
   const sort: Sort = params.get("sort") === "up" ? "up" : "down";
   const gu = params.get("gu");
-  const py = PYEONG_RANGES.some((r) => r.key === params.get("py")) ? params.get("py")! : "";
-  const hh = HH_ITEMS.some(([k]) => k && k === params.get("hh")) ? Number(params.get("hh")) : 0;
-  const filtered = py !== "" || hh > 0;
+  const pyRaw = params.get("py");
+  const hhRaw = params.get("hh");
+  const py = useMemo(() => pickKeys(pyRaw, PYEONG_RANGES), [pyRaw]);
+  const hh = useMemo(() => pickKeys(hhRaw, HOUSEHOLD_RANGES), [hhRaw]);
+  const filtered = py.length > 0 || hh.length > 0;
+  const toggle = (name: "py" | "hh", cur: Range[], all: Range[], key: string | null) => {
+    if (key == null) return set({ [name]: null, gu: null });
+    const keys = new Set(cur.map((r) => r.key));
+    if (keys.has(key)) keys.delete(key);
+    else keys.add(key);
+    // 전부 고르면 '전체'와 같으니 비운다
+    const next = all.filter((r) => keys.has(r.key)).map((r) => r.key);
+    set({ [name]: next.length && next.length < all.length ? next.join(",") : null, gu: null });
+  };
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error"; message: string } | { kind: "ok"; data: SeoulMovesResponse }>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const [shown, setShown] = useState(PAGE);
@@ -103,7 +112,7 @@ export function MovesView() {
     if (gu) requestAnimationFrame(() => document.getElementById(`gu-${gu}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, [gu]);
   const compared = data?.moves.length ?? 0;
-  const filterText = [py && PYEONG_RANGES.find((r) => r.key === py)?.label, hh && `${hh.toLocaleString()}세대 이상`].filter(Boolean).join(" · ");
+  const filterText = [py.map((r) => r.label).join("·"), hh.length ? `${hh.map((r) => HH_LABEL[r.key]).join("·")}세대` : ""].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
 
   return (
@@ -123,8 +132,8 @@ export function MovesView() {
         <Segmented value={sort} items={[["down", "하락순"], ["up", "상승순"]]} onChange={(v) => set({ sort: v === "down" ? null : v })} label="정렬" />
       </div>
       <div className="-mt-2 space-y-2">
-        <ChipRow label="평형" items={PY_ITEMS} value={py} onChange={(v) => set({ py: v || null, gu: null })} />
-        <ChipRow label="단지" items={HH_ITEMS} value={hh ? String(hh) : ""} onChange={(v) => set({ hh: v || null, gu: null })} />
+        <ChipRow label="평형" items={PY_ITEMS} selected={py.map((r) => r.key)} onToggle={(k) => toggle("py", py, PYEONG_RANGES, k)} />
+        <ChipRow label="세대" items={HH_ITEMS} selected={hh.map((r) => r.key)} onToggle={(k) => toggle("hh", hh, HOUSEHOLD_RANGES, k)} />
       </div>
 
       {state.kind === "loading" && (
@@ -288,22 +297,27 @@ function MoveRow({ m, gu }: { m: Move; gu: string }) {
   );
 }
 
-function ChipRow({ label, items, value, onChange }: { label: string; items: readonly (readonly [string, string])[]; value: string; onChange: (v: string) => void }) {
+/** 여러 개 고르는 칩 줄. '전체'는 선택을 비운다 */
+function ChipRow({ label, items, selected, onToggle }: { label: string; items: readonly (readonly [string, string])[]; selected: string[]; onToggle: (key: string | null) => void }) {
+  const all: (readonly [string | null, string])[] = [[null, "전체"], ...items];
   return (
     <div className="flex items-center gap-2">
       <span className="w-7 shrink-0 text-xs font-medium text-slate-500">{label}</span>
-      <div role="radiogroup" aria-label={label} className="-mr-4 flex scroll-px-4 gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none]">
-        {items.map(([k, l]) => (
-          <button
-            key={k}
-            role="radio"
-            aria-checked={value === k}
-            onClick={() => onChange(k)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs whitespace-nowrap ${value === k ? "bg-blue-600 font-semibold text-white" : "bg-white text-slate-600 hover:text-slate-900"}`}
-          >
-            {l}
-          </button>
-        ))}
+      <div role="group" aria-label={`${label} (여러 개 선택)`} className="-mr-4 flex scroll-px-4 gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none]">
+        {all.map(([k, l]) => {
+          const on = k == null ? selected.length === 0 : selected.includes(k);
+          return (
+            <button
+              key={k ?? "all"}
+              aria-pressed={on}
+              onClick={() => onToggle(k)}
+              className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs whitespace-nowrap ${on ? "bg-blue-600 font-semibold text-white" : "bg-white text-slate-600 hover:text-slate-900"}`}
+            >
+              {k != null && on && <span aria-hidden>✓</span>}
+              {l}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
