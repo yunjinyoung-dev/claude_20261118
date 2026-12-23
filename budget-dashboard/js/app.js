@@ -40,7 +40,7 @@
 
   /* ---------- 상태 ---------- */
   const pref = Object.assign(
-    { period: '12m', tab: 'dash', month: null, target: 3500000, trackers: ['쿠팡', '차지비', '교재교구'], theme: '', txSort: 'date' },
+    { period: '12m', tab: 'dash', month: null, target: 3500000, trackers: ['쿠팡', '차지비', '교재교구'], theme: '', txOrder: 'date-desc' },
     JSON.parse(localStorage.getItem(LS_PREF) || '{}')
   );
   const savePref = () => localStorage.setItem(LS_PREF, JSON.stringify(pref));
@@ -1383,12 +1383,12 @@
     const cats = ['', ...SPEND_CATS.flatMap((c) => (c === '우주' ? [c, EDU] : [c])), '입금'];
     $('#tx-filters').innerHTML = cats.map((c) => `<button class="pill ${txFilter.cat === c ? 'on' : ''}" data-cat="${c}">${c || '전체'}</button>`).join('');
     const q = txFilter.q.trim();
-    const list = sortTx(s.tx.filter((t) => (!txFilter.cat || (txFilter.cat === EDU ? isEdu(t) : t.cat === txFilter.cat)) && (!q || (t.desc + ' ' + t.memo).includes(q))), pref.txSort);
-    $('#tx-sort').value = pref.txSort;
+    const list = sortTx(s.tx.filter((t) => (!txFilter.cat || (txFilter.cat === EDU ? isEdu(t) : t.cat === txFilter.cat)) && (!q || (t.desc + ' ' + t.memo).includes(q))), pref.txOrder);
+    $('#tx-sort').value = pref.txOrder;
     $('#tx-count').textContent = `${list.length}건 · ${won(sum(list.filter((t) => t.cat !== '입금').map((t) => t.amt)))}${list.some((t) => t.cat === '입금') ? ` (입금 ${won(sum(list.filter((t) => t.cat === '입금').map((t) => t.amt)))} 별도)` : ''}`;
     $('#tx-body').innerHTML = list.map((t) => {
       const [yy, mm, dd] = t.date.split('-').map(Number);
-      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : t.edited ? ' <span class="edit-badge">수정</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}${pref.txSort === 'added' ? `<small class="memo added">${esc(addedLabel(t))}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
+      return `<tr data-id="${esc(t.id)}" class="${t.src === 'web' ? 'web' : ''}"><td>${mm}.${dd} <small>${WEEK[new Date(yy, mm - 1, dd).getDay()]}</small></td><td>${esc(t.desc)}${t.src === 'web' ? ' <span class="web-badge">웹</span>' : t.edited ? ' <span class="edit-badge">수정</span>' : ''}${t.memo ? `<small class="memo">${esc(t.memo)}</small>` : ''}${pref.txOrder === 'added' ? `<small class="memo added">${esc(addedLabel(t))}</small>` : ''}</td><td>${chip(t.cat)}</td><td class="num ${t.cat === '입금' ? 'pos' : ''}">${t.cat === '입금' ? '+' : ''}${won(t.amt)}</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="empty">내역이 없습니다</td></tr>';
   }
 
@@ -1541,7 +1541,7 @@
     $('#month-next').addEventListener('click', () => stepMonth(1));
     $('#tx-filters').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; txFilter.cat = b.dataset.cat; renderTxTable(); });
     $('#tx-search').addEventListener('input', (e) => { txFilter.q = e.target.value; renderTxTable(); });
-    $('#tx-sort').addEventListener('change', (e) => { pref.txSort = e.target.value; savePref(); renderTxTable(); });
+    $('#tx-sort').addEventListener('change', (e) => { pref.txOrder = e.target.value; savePref(); renderTxTable(); });
     // iPhone 키보드: 아래에 붙은 시트(캡처·입력 창)가 키보드에 가리고, 페이지가 밀려 올라가면서 커서가 엉뚱한 자리에 그려지는 문제
     //  → 키보드 높이만큼 시트를 올리고, 페이지는 밀리지 않게, 입력칸을 시트 안에서 보이게 한 뒤 커서를 다시 그림
     if (window.visualViewport) {
