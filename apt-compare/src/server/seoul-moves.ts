@@ -233,21 +233,22 @@ async function extraHouseholds(
   if (!byDong.size) return known;
   const ledger = new KaptComplexInfoProvider(key);
   const until = Date.now() + HH_BUDGET_MS;
-  let failures = 0;
-  const go = () => Date.now() < until && failures < 10;
   // 초당 요청 제한이 있어 하나씩 차례로
   for (const [dong, list] of byDong) {
-    if (!go()) break;
-    try {
-      const recap = await ledger.dongHouseholds(dong);
-      for (const r of list.values()) {
-        const hit = recap.get(jibunKey(r.jibun) ?? "");
-        if (hit) known[r.complexId] = hit;
-        else if (go()) known[r.complexId] = await ledger.titleHouseholds(dong, r.jibun ?? "");
-      }
-    } catch (e) {
-      failures++; // 다음 계산 때 다시
-      console.warn("[moves] households", dong, (e as Error).message);
+    if (Date.now() > until) break;
+    // 동 단위 조회에 늘 실패하는 동이 있어, 그때는 지번별로 묻는다
+    const recap = await ledger.dongHouseholds(dong).catch(() => null);
+    let failures = 0;
+    for (const r of list.values()) {
+      const hit = recap?.get(jibunKey(r.jibun) ?? "");
+      if (hit) known[r.complexId] = hit;
+      else if (failures < 3 && Date.now() < until)
+        try {
+          known[r.complexId] = await ledger.jibunHouseholds(dong, r.jibun, !recap);
+        } catch (e) {
+          failures++; // 다음 계산 때 다시
+          console.warn("[moves] households", dong, r.jibun, (e as Error).message);
+        }
     }
   }
   await writeJson(path, known);

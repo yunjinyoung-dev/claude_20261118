@@ -319,23 +319,29 @@ export class KaptComplexInfoProvider {
     }
   }
 
-  /** 총괄표제부가 없는 단지(동 하나): 그 지번 표제부의 공동주택 세대수 합 */
-  async titleHouseholds(bjdCode: string, jibun: string): Promise<number> {
+  /** 지번 하나의 세대수: 총괄표제부(recap=true일 때) → 없으면 표제부의 공동주택 합. 못 찾으면 0 */
+  async jibunHouseholds(
+    bjdCode: string,
+    jibun: string | undefined,
+    recap: boolean,
+  ): Promise<number> {
     const j = splitJibun(jibun);
     if (!j) return 0;
-    const { items } = await this.get(
-      `${LEDGER_BASE}/getBrTitleInfo`,
-      {
-        sigunguCd: bjdCode.slice(0, 5),
-        bjdongCd: bjdCode.slice(5),
-        platGbCd: j.mountain ? "1" : "0",
-        bun: j.bun,
-        ji: j.ji,
-        numOfRows: "100",
-        pageNo: "1",
-      },
-      30 * DAY,
-    );
+    const params = {
+      sigunguCd: bjdCode.slice(0, 5),
+      bjdongCd: bjdCode.slice(5),
+      platGbCd: j.mountain ? "1" : "0",
+      bun: j.bun,
+      ji: j.ji,
+      numOfRows: "100",
+      pageNo: "1",
+    };
+    if (recap) {
+      const { items } = await this.get(`${LEDGER_BASE}/getBrRecapTitleInfo`, params, 30 * DAY);
+      const hh = Math.max(0, ...items.map((it) => n(it.hhldCnt) ?? 0));
+      if (hh) return hh;
+    }
+    const { items } = await this.get(`${LEDGER_BASE}/getBrTitleInfo`, params, 30 * DAY);
     return items
       .filter((it) =>
         /공동주택|아파트/.test(`${it.mainPurpsCdNm ?? ""}${it.etcPurps ?? ""}`),
