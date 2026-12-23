@@ -138,6 +138,7 @@
   function lock(mode, pin = true) {
     pinMode = pin !== false || mode === 'setup';
     $('#brand-photo').hidden = true; $('#brand-photo').removeAttribute('src');
+    birth = ''; showDday();
     lockMode = mode;
     // 잠기면 이 기기에 남은 사본도 지움
     data = null; etag = ''; S = null;
@@ -199,8 +200,22 @@
       try { await authPost({ op: 'logout' }); lock('login'); } catch (err) { toast(err.message); }
     });
   }
+  /** 우주 D+일: 태어난 날이 1일 (백일 세는 방식). 생일은 로그인한 뒤에만 서버에서 받아 옴 */
+  let birth = '';
+  function showDday() {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birth), el = $('#dday'), t = new Date();
+    const n = m ? Math.round((Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) - Date.UTC(+m[1], m[2] - 1, +m[3])) / 864e5) + 1 : 0;
+    el.hidden = n < 1;
+    el.textContent = n < 1 ? '' : `우주 D+${n.toLocaleString('ko-KR')}`;
+  }
+  async function loadDday() {
+    if (!birth) try { const r = await fetch('/api/photo?info=1', { cache: 'no-store' }); if (r.ok) birth = (await r.json()).birth || ''; } catch { /* 다음에 다시 */ }
+    showDday();
+  }
+  setInterval(showDday, 60000); // 켜 둔 채 자정이 지나도 바뀌게
   /** 제목 옆 사진: 로그인한 뒤에만 받아 옴 */
   function showPhoto() {
+    loadDday();
     const i = $('#brand-photo');
     if (i.getAttribute('src')) return;
     i.onload = () => { i.hidden = false; };

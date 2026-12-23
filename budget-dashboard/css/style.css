@@ -506,3 +506,17 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 #entry .preview:empty, #entry .status:empty { display: none; }
 #entry-title:focus { outline: none; }
 .hint-sm { color: var(--muted); font-style: italic; }
+
+/* 사진 옆 D+일 */
+.dday { color: var(--primary); font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.top h1 { white-space: nowrap; }
+@media (max-width: 1000px) { .top .badge { display: none; } }
+@media (max-width: 560px) {
+  .top { gap: 8px; }
+  .top .brand { gap: 2px; }
+  .top h1 { font-size: min(17px, 3.95vw); line-height: 1.25; }
+  .top-actions { gap: 5px; }
+  .top-actions .btn { height: 32px; padding: 0 10px; font-size: 13px; }
+  .top-actions .btn.icon { width: 32px; padding: 0; font-size: 15px; }
+}
+@media (max-width: 340px) { .top h1 { white-space: normal; font-size: 13.5px; line-height: 1.2; } }
