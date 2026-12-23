@@ -140,7 +140,7 @@ export function MovesView() {
   // 세대수 조건을 걸면 세대수를 모르는 단지는 빠지므로 몇 건인지 알려 준다
   const unknownHh = useMemo(() => (data && hh.length ? filterMoves(data.moves, py, []).filter((m) => m.households == null).length : 0), [data, py, hh]);
   const compared = data?.moves.length ?? 0;
-  const filterText = [labels(PY_ITEMS, py), hh.length ? `${labels(HH_ITEMS, hh)}세대` : ""].filter(Boolean).join(" · ");
+  const filterText = [labels(PY_ITEMS, py), labels(HH_ITEMS, hh).replace(/ (미만|이상)/g, "세대 $1")].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
   const fullName = (cd: string) => {
     const d = data?.districts.find((x) => x.lawdCd === cd);
