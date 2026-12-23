@@ -16,6 +16,9 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const MAX = 4 * 1024 * 1024;
 
 const CATS = ['고정', '일반', '외식배달', '우주', '특수', '여행', '미분류', '입금'];
+/** 앱이 메모에 적던 안내 문구(예전 버전) 지우기 — 직접 쓴 메모는 그대로 */
+const SYS_MEMO = /^(?:예전에 고친 대로|이체·충전\?|본인 계좌 이체\?|사람 이름 이체\?|예전 참고가 갈림\(.*\)|취소된 결제 \(저장 안 함\)|내 계좌 간 이체|지출 아님 \(저장 안 함, 필요하면 체크\)|날짜 확인|금액 확인|겹친 사진에선 .*원으로 읽힘)$/;
+const cleanMemo = (m) => String(m ?? '').split(' · ').filter((x) => !SYS_MEMO.test(x.trim())).join(' · ').trim();
 function cleanTx(t) {
   if (!t || typeof t !== 'object') return null;
   const date = String(t.date || '');
@@ -31,7 +34,7 @@ function cleanTx(t) {
     desc: str(t.desc, 100),
     tag: str(t.tag, 30),
     cat: t.cat,
-    memo: str(t.memo, 300),
+    memo: str(cleanMemo(t.memo), 300),
     ...(t.raw ? { raw: str(t.raw, 200) } : {}), // 캡처 원문(다음 캡처 때 표기 학습에 씀)
     order: Number(t.order) || Date.now(),
     src: 'web',
@@ -148,6 +151,7 @@ export default async function handler(req, res) {
         delete ed[body.id];
         tx = e.orig;
       } else return res.status(400).json({ error: 'op' });
+      for (const t of data.tx) if (t.src === 'web' && t.memo) t.memo = cleanMemo(t.memo);
       data.meta.savedAt = new Date().toISOString();
       const out = await put(PATH, JSON.stringify(data), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
       return res.status(200).json({ ok: true, tx, txs, prevEtag, etag: out.etag || null, savedAt: data.meta.savedAt });

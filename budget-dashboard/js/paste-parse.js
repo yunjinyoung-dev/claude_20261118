@@ -92,7 +92,7 @@
     return prev[b.length];
   }
 
-  /** 원문 이름 → {desc, tag, memo}
+  /** 원문 이름 → {desc, tag, hint}  (hint = 화면 안내용, 메모로 저장하지 않음)
    *  ① 예전에 확정한 원문 → 그 사유·참고
    *  ② 같은 사유가 가계부에 있으면 그 사유 (참고는 60% 이상 같은 것만)
    *  ③ 사유 일부가 원문에 들어 있으면(쿠팡식재료 ⊃ 쿠팡) 이름은 그대로 두고 참고만 따옴
@@ -100,7 +100,7 @@
   function classify(raw, sign, dict, transfers) {
     const k = norm(raw);
     const l = learnedOf(k, dict);
-    if (l) return { desc: l.desc, tag: l.tag, memo: '예전에 고친 대로' };
+    if (l) return { desc: l.desc, tag: l.tag, hint: '예전에 고친 대로' };
     const clean = String(raw).replace(/\(주\)|㈜|주식회사/g, '').replace(/^(?:토스페이|네이버페이|카카오페이|페이코)\s*/, '')
       .replace(/\s+\S+점$/, '').replace(/\(\s*\)/g, '').trim() || raw; // 지점명 떼기
     // 많이 쓴 사유는 60% 이상, 한두 번 쓴 사유는 업종 낱말과 어긋나지 않을 때만
@@ -132,14 +132,14 @@
         if (k.startsWith(hit) && /^(?:코리아|korea|[가-힣a-z0-9]{0,6}점|몰|스토어|공식몰)$/.test(k.slice(hit.length))) desc = e.desc;
       }
     }
-    if (sign === '+') return { desc, tag: '입금', memo: '' };
-    if (/송금|충전|이체/.test(raw) && !dict.by.get(k)) return { desc: String(raw).trim(), tag: '미분류', memo: '이체·충전?' };
-    if (sure(e)) return { desc, tag: e.tag, memo: '' };
-    if (EAT.test(raw)) return { desc, tag: '외식배달', memo: '' };
-    if (SELF.test(raw)) return { desc, tag: '미분류', memo: '본인 계좌 이체?' };
-    if (/송금|충전|이체|출금/.test(raw)) return { desc: String(raw).trim(), tag: '미분류', memo: '이체·충전?' };
-    if (transfers && /^[가-힣]{2,3}$/.test(String(raw).trim()) && !e) return { desc, tag: '미분류', memo: '사람 이름 이체?' };
-    return { desc, tag: '미분류', memo: e ? `예전 참고가 갈림(${Object.entries(e.tags).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t, n]) => `${t || '없음'} ${n}`).join(', ')})` : '' };
+    if (sign === '+') return { desc, tag: '입금', hint: '' };
+    if (/송금|충전|이체/.test(raw) && !dict.by.get(k)) return { desc: String(raw).trim(), tag: '미분류', hint: '이체·충전?' };
+    if (sure(e)) return { desc, tag: e.tag, hint: '' };
+    if (EAT.test(raw)) return { desc, tag: '외식배달', hint: '' };
+    if (SELF.test(raw)) return { desc, tag: '미분류', hint: '본인 계좌 이체?' };
+    if (/송금|충전|이체|출금/.test(raw)) return { desc: String(raw).trim(), tag: '미분류', hint: '이체·충전?' };
+    if (transfers && /^[가-힣]{2,3}$/.test(String(raw).trim()) && !e) return { desc, tag: '미분류', hint: '사람 이름 이체?' };
+    return { desc, tag: '미분류', hint: e ? `예전 참고가 갈림(${Object.entries(e.tags).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t, n]) => `${t || '없음'} ${n}`).join(', ')})` : '' };
   }
 
   /** 줄에서 날짜 찾기 → Date | null */
@@ -239,20 +239,23 @@
     // 겹치게 찍은 사진: 한 사진의 끝 부분과 다른 사진의 앞 부분이 같은 내역이면 한 번만
     const key = (t) => `${t.amount}|${t.tag === '입금' ? '+' : '-'}|${t.voided ? 'v' : ''}`;
     const sameDay = (a, b) => a.date === b.date || a.guessed || b.guessed || ((a.autoMonth || b.autoMonth) && a.date.slice(8) === b.date.slice(8)); // 달만 추정이면 일이 같으면 같은 날일 수 있음
+    // 한쪽 사진이 날짜 줄을 놓쳐 날짜가 어긋난 경우: 이름까지 같고 날짜가 열흘 안쪽이면 후보로 (3건 이상 이어질 때만 겹침으로 인정)
+    const nearSame = (a, b) => !!a.raw && norm(a.raw) === norm(b.raw) && Math.abs(new Date(a.date) - new Date(b.date)) <= 10 * 864e5;
     // A 의 끝부분과 B 의 앞부분에서 같은 순서로 나오는 같은 내역(한쪽이 한 줄을 놓쳤어도 맞춤) → B 쪽 것을 뺄 목록
     const align = (A, B) => {
       const a0 = Math.max(0, A.length - 12), As = A.slice(a0), Bs = B.slice(0, 12);
       const L = As.map(() => Bs.map(() => 0));
       for (let i = As.length - 1; i >= 0; i--) for (let j = Bs.length - 1; j >= 0; j--) {
-        const eq = key(As[i]) === key(Bs[j]) && sameDay(As[i], Bs[j]);
+        const eq = key(As[i]) === key(Bs[j]) && (sameDay(As[i], Bs[j]) || nearSame(As[i], Bs[j]));
         L[i][j] = Math.max(eq ? 1 + ((L[i + 1] || [])[j + 1] || 0) : 0, (L[i + 1] || [])[j] || 0, L[i][j + 1] || 0);
       }
       const pairs = [];
       for (let i = 0, j = 0; i < As.length && j < Bs.length;) {
-        if (key(As[i]) === key(Bs[j]) && sameDay(As[i], Bs[j]) && L[i][j] === 1 + ((L[i + 1] || [])[j + 1] || 0)) { pairs.push([a0 + i, j]); i++; j++; }
+        if (key(As[i]) === key(Bs[j]) && (sameDay(As[i], Bs[j]) || nearSame(As[i], Bs[j])) && L[i][j] === 1 + ((L[i + 1] || [])[j + 1] || 0)) { pairs.push([a0 + i, j]); i++; j++; }
         else if (((L[i + 1] || [])[j] || 0) >= (L[i][j + 1] || 0)) i++; else j++;
       }
       if (!pairs.length) return null;
+      if (pairs.length < 3 && pairs.some(([i, j]) => !sameDay(A[i], B[j]))) return null;
       // 겹침이라면: A 쪽 짝은 A 의 맨 끝 근처까지, B 쪽 짝은 B 의 맨 앞 근처부터 이어져야 함
       const lastA = pairs[pairs.length - 1][0], firstB = pairs[0][1];
       if (A.length - 1 - lastA > 1 || firstB > 1) return null;
@@ -261,10 +264,25 @@
     };
     let dupDrop = 0;
     const dropSet = outs.map(() => new Set());
+    // 겹친 같은 거래인데 날짜가 다르면 한쪽이 날짜 줄을 놓친 것: 놓친 쪽은 윗날짜(더 최근)를 물려받으므로 이른 날짜가 맞음.
+    //  놓친 쪽에서 같은 날짜 줄에 묶인 그 아래 거래들도 함께 옮기고 '날짜 확인' 표시
+    const sameDate = (A, i, B, j) => {
+      if (sameDay(A[i], B[j])) return;
+      const [X, k, d] = A[i].date > B[j].date ? [A, i, B[j].date] : [B, j, A[i].date], h = X[k].h;
+      for (let n = k; n < X.length && X[n].h === h; n++) { const t = X[n]; if (t.date <= d) continue; t.date = d; t.guessed = true; t.fixD = true; if (!/날짜 확인/.test(t.hint)) t.hint = [t.hint, '날짜 확인'].filter(Boolean).join(' · '); }
+    };
+    // 사진 맨 아래에 걸려 이름이 반쯤 잘린 거래: 겹친 다음 사진에 온전히 있는 이름을 씀 (금액·날짜는 그대로)
+    const betterName = (A, i, B) => {
+      const a = A[i];
+      if (!B.raw || !realName(B.raw) || (a.raw && i !== A.length - 1)) return;
+      for (const k of ['desc', 'tag', 'raw', 'memo', 'src', 'img']) { const v = a[k]; a[k] = B[k]; B[k] = v; }
+      const flags = a.hint.split(' · ').filter((x) => x === '날짜 확인');
+      a.hint = B.hint.split(' · ').filter((x) => x && x !== '날짜 확인').concat(flags).join(' · ');
+    };
     for (let a = 0; a < outs.length; a++) for (let b = a + 1; b < outs.length; b++) {
       const ab = align(outs[a], outs[b]), ba = align(outs[b], outs[a]);
-      if (ab && (!ba || ab.length >= ba.length)) ab.forEach((p) => dropSet[b].add(p[1]));
-      else if (ba) ba.forEach((p) => dropSet[a].add(p[1]));
+      if (ab && (!ba || ab.length >= ba.length)) ab.forEach((p) => { dropSet[b].add(p[1]); sameDate(outs[a], p[0], outs[b], p[1]); betterName(outs[a], p[0], outs[b][p[1]]); });
+      else if (ba) ba.forEach((p) => { dropSet[a].add(p[1]); sameDate(outs[b], p[0], outs[a], p[1]); betterName(outs[b], p[0], outs[a][p[1]]); });
     }
     // 겹친 구간 바로 앞의 짝 없는 두 줄(A 쪽·B 쪽)이 이름이 같으면 = 같은 거래를 한쪽이 잘못 읽은 것 (예: 2,300 ↔ 20,900)
     //  → 아래 사진(B) 맨 윗줄은 제목 밑에 가려 잘못 읽기 쉬우니 B 쪽은 빼고, 금액이 서로 다르면 A 쪽에 '금액 확인' 표시
@@ -280,7 +298,7 @@
       if (pr.some((p) => p[0] === ia - 1) || (!B1.chk && (A1.tag === '입금') !== (B1.tag === '입금')) || !!A1.voided !== !!B1.voided) continue; // 깨진 금액('-노92 ,06 원')은 부호도 못 믿음
       if (!(simName(A1, B1) || B1.chk || !nk(B1))) continue;
       dropSet[b].add(ib - 1);
-      if (A1.amount !== B1.amount && !B1.chk) { A1.conflict = B1.amount; A1.chk = true; A1.memo = [A1.memo, `겹친 사진에선 ${B1.amount.toLocaleString('ko-KR')}원으로 읽힘 · 금액 확인`].filter(Boolean).join(' · '); }
+      if (A1.amount !== B1.amount && !B1.chk) { A1.conflict = B1.amount; A1.chk = true; A1.hint = [A1.hint, `겹친 사진에선 ${B1.amount.toLocaleString('ko-KR')}원으로 읽힘 · 금액 확인`].filter(Boolean).join(' · '); }
     }
     // 머리글 없이 시작하는 사진 윗줄(날짜 줄이 위로 지나감): 이어지는 앞 사진의 마지막 날짜를 씀
     //  - 겹친 내역으로 이어짐이 확인되면 그 날짜로 확정, 아니면 가장 가까운 앞 사진의 날짜로 추정(확인 표시 유지)
@@ -304,9 +322,9 @@
         const clones = (A.H || []).filter((h) => h.d && !h.guess).map((h) => ({ d: h.d }));
         hs.forEach((h) => { if (h.D != null) { h.d = null; h.amb = false; } });
         resolveHeaders(clones.concat(hs));
-        for (const t of B) if (t.h && t.h.d) {
+        for (const t of B) if (t.h && t.h.d && !t.fixD) {
           t.date = iso(t.h.d); t.guessed = !!t.h.guess;
-          const ms = t.memo.split(' · ').filter((x) => x && x !== '날짜 확인'); if (t.guessed) ms.push('날짜 확인'); t.memo = ms.join(' · ');
+          const ms = t.hint.split(' · ').filter((x) => x && x !== '날짜 확인'); if (t.guessed) ms.push('날짜 확인'); t.hint = ms.join(' · ');
           t.autoMonth = (!forced && !t.h.month && (t.h.D != null || t.h.wd >= 0)) || !!t.h.amb;
         }
       });
@@ -339,7 +357,7 @@
       if (!src) return;
       for (const t of tops) {
         t.date = src.date; t.autoMonth = src.autoMonth;
-        if (sure) { t.guessed = false; t.memo = t.memo.split(' · ').filter((x) => x !== '날짜 확인').join(' · '); }
+        if (sure) { t.guessed = false; t.hint = t.hint.split(' · ').filter((x) => x !== '날짜 확인').join(' · '); }
       }
     });
     const out = [], dropped = [];
@@ -455,7 +473,8 @@
     const dd = dm ? new Date(+dm[1], +dm[2] - 1, +dm[3]) : null;
     const c = classify(name || '(이름 없음)', sign, dict, false);
     const out = [{ date: iso(dd || fallbackDate || today), amount, desc: c.desc, tag: name ? c.tag : sign === '+' ? '입금' : '미분류',
-      memo: [own ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : c.memo, /해외/.test(all) ? '해외 결제' : '', dd ? '' : '날짜 확인', chk ? '금액 확인' : ''].filter(Boolean).join(' · '),
+      memo: '',
+      hint: [/해외/.test(all) ? '해외 결제' : '', own ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : c.hint, dd ? '' : '날짜 확인', chk ? '금액 확인' : ''].filter(Boolean).join(' · '),
       raw: name, voided: false, own, guessed: !dd, top: false, chk, wd: -1, autoMonth: false, h: null, detail: true, src: { amt: lidx[ai], name: nli } }];
     out.forEach((t) => { t.img = img; });
     out.H = [];
@@ -477,6 +496,7 @@
       let line = lines[n];
       curLi = lidx[n];
       let m;
+      if (/^\D{0,2}(?:오[전후]\s*)?\d{1,2}:\d{2}(?!\d)/.test(line) && !/원|[가-힣]{2}.*[가-힣]{2}/.test(line)) continue; // 상태 표시줄 '1:43 5G 70' (달력 숫자로 착각하면 아래 거래를 버리게 됨)
       if ((m = MONTH_HEAD.exec(line))) { month = +m[2]; year = m[1] ? +m[1] : null; continue; }
       if (/^\[날짜 줄 못 읽음\]$/.test(line)) { toks.push({ k: 'date', d: null, D: null, wd: -1, month, year, unread: true }); continue; }
       if ((m = TOSS_DAY.exec(line))) { // '19일 토요일' — 달은 아래에서 요일로 맞춰 정함
@@ -587,7 +607,7 @@
         for (let j = i + 1; j < Math.min(toks.length, i + 4); j++) if (toks[j].k === 'date') { dd = toks[j].d; break; }
       }
       const np = nameParts(raw);
-      raw = np.name; memo = np.memo;
+      raw = np.name; let from = '';
       // 메모 우선: '보낸 계좌 → 받는 곳'은 받는 곳, '가맹점 | 상품명 | 카드'는 상품명을 사유로 (가계부에도 받는 곳으로 적음), 원래 이름은 메모로
       //  단, 받는 곳이 내 계좌('캐시백 → 내 케이뱅크계좌')면 원래 이름이 사유
       if (np.memo && (/^→/.test(np.memo) || !/→/.test(np.memo))) { // '이름 → 받는 곳' 또는 상품명만 ('카카오페이 충전 후 송금 | 케이뱅크 → 카카오페이 머니'의 화살표는 결제 수단이라 제외)
@@ -595,7 +615,10 @@
         const main = parts[0] || '';
         // 내 통장에서 보낸 돈은 받는 곳이 사유 — 받는 곳 글자가 좀 깨져도(‘DB손02712’) 받는 곳을 씀 (깨진 이름은 검증에서 걸리고, 한 번 고치면 다음부터 학습)
         const fromMine = /^내\s|계좌|통장/.test(np.name || '') || SELF.test(np.name || '');
-        if ((realName(main) || (fromMine && /^→/.test(np.memo) && main.replace(/\s/g, '').length >= 3)) && !/^내\s/.test(main) && !SELF.test(main)) { memo = [np.name, ...parts.slice(1)].filter(Boolean).join(' · '); raw = main; }
+        if ((realName(main) || (fromMine && /^→/.test(np.memo) && main.replace(/\s/g, '').length >= 3)) && !/^내\s/.test(main) && !SELF.test(main)) {
+          raw = main; from = np.name;
+          if (!/^→/.test(np.memo)) memo = np.name; // 상품명을 사유로 쓴 결제만 산 곳(토스쇼핑)을 메모에. 보낸 통장·카드 이름은 메모에 넣지 않음
+        }
       }
       // 내 계좌끼리 옮긴 돈: 토스가 회색으로 보여 주거나 '내 계좌 이체'로 적힌 줄 → 쓴 돈이 아니라 기본으로 저장 안 함
       const own = t.grey || /^내\s*계좌\s*(?:간\s*)?이체/.test(np.name || '');
@@ -603,7 +626,9 @@
       dd = dd || fallbackDate || today;
       const c = classify(raw || '(이름 없음)', sign, dict, signed);
       out.push({ date: iso(dd), amount: t.cancel ? -t.amount : t.amount, desc: c.desc, tag: raw ? c.tag : sign === '+' ? '입금' : '미분류', // 이름을 못 읽어도 '+' 금액은 들어온 돈
-        memo: [voided ? '취소된 결제 (저장 안 함)' : '', own ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : '', own ? '' : c.memo, memo, t.cancel ? '승인 취소' : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, own, guessed: !!guessed, top, chk: !!t.chk, wd: !t.d && dd === cur ? curWd : -1, autoMonth: !t.d && (dd === cur ? curAuto : !!guessTop && !forced), h: !t.d && dd === cur ? curH : null, src: { amt: t.li, name: nameLi } });
+        // 메모는 쓸모 있는 말만(기본은 빈칸). 앱의 안내는 hint 로 보여 주기만 하고 저장하지 않음
+        memo: [memo, t.cancel ? '승인 취소' : ''].filter(Boolean).join(' · '),
+        hint: [voided ? '취소된 결제 (저장 안 함)' : '', own && !voided ? '내 계좌 간 이체 · 지출 아님 (저장 안 함, 필요하면 체크)' : '', own || voided || (c.hint === '사람 이름 이체?' && !from) ? '' : c.hint, from && from !== memo ? `${from}에서` : '', guessed ? '날짜 확인' : '', t.chk ? '금액 확인' : ''].filter(Boolean).join(' · '), raw: raw || '', voided, own, guessed: !!guessed, top, chk: !!t.chk, wd: !t.d && dd === cur ? curWd : -1, autoMonth: !t.d && (dd === cur ? curAuto : !!guessTop && !forced), h: !t.d && dd === cur ? curH : null, src: { amt: t.li, name: nameLi } });
     });
 
     out.forEach((t) => { t.img = img; });

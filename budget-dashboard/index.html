@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>녕구라미우쥬네 가계부 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=202612222332">
+  <link rel="stylesheet" href="css/style.css?v=202612230115">
 </head>
 <body>
   <header class="top">
@@ -293,7 +293,7 @@
 
   <dialog id="entry" class="sheet">
     <form id="entry-form" method="dialog" autocomplete="off">
-      <div class="sheet-head"><h2 id="entry-title">내역 추가</h2><button id="entry-cancel" type="button" class="btn icon" aria-label="닫기">✕</button></div>
+      <div class="sheet-head"><h2 id="entry-title" tabindex="-1" autofocus>내역 추가</h2><button id="entry-cancel" type="button" class="btn icon" aria-label="닫기">✕</button></div>
       <label class="field wide">날짜<input name="date" type="date" required></label>
       <label class="field wide">금액<input name="amount" inputmode="text" placeholder="12000, 1.2만, 4500*3" required><small id="entry-preview" class="preview"></small></label>
       <label class="field wide">사유<input name="desc" list="desc-list" placeholder="예: 쿠팡, 진영월급"><datalist id="desc-list"></datalist></label>
@@ -326,12 +326,12 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div class="drag-overlay">여기에 놓으면 불러옵니다</div>
 
-  <script src="js/xlsx.js?v=202612222332"></script>
-  <script src="js/parse.js?v=202612222332"></script>
-  <script src="js/charts.js?v=202612222332"></script>
-  <script src="js/original-export.js?v=202612222332"></script>
-  <script src="js/ocr.js?v=202612222332"></script>
-  <script src="js/paste-parse.js?v=202612222332"></script>
-  <script src="js/app.js?v=202612222332"></script>
+  <script src="js/xlsx.js?v=202612230115"></script>
+  <script src="js/parse.js?v=202612230115"></script>
+  <script src="js/charts.js?v=202612230115"></script>
+  <script src="js/original-export.js?v=202612230115"></script>
+  <script src="js/ocr.js?v=202612230115"></script>
+  <script src="js/paste-parse.js?v=202612230115"></script>
+  <script src="js/app.js?v=202612230115"></script>
 </body>
 </html>

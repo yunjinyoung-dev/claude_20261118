@@ -1,6 +1,7 @@
 /* 캡처 사진 → 글자 (무료, 폰 안에서 처리)
-   Tesseract.js 를 이 사이트에서 직접 내려받아 브라우저 안에서 돌립니다. 사진은 서버로 가지 않아요.
-   처음 한 번은 약 5MB(인식 엔진 + 한글 학습 데이터)를 받고, 그다음부터는 기기에 저장된 것을 씁니다. */
+   인식 엔진을 이 사이트에서 직접 내려받아 브라우저 안에서 돌립니다. 사진은 서버로 가지 않아요.
+   기본은 PaddleOCR 한국어 모델(js/ocr-worker.js, 약 20MB), 그것이 안 켜지는 기기만 Tesseract(약 5MB).
+   처음 한 번만 받고, 그다음부터는 기기에 저장된 것을 씁니다. */
 (function () {
   'use strict';
   const BASE = new URL('vendor/tess/', document.baseURI).href;
@@ -49,6 +50,200 @@
       return w;
     }).catch((e) => { workerP = null; throw e; });
     return workerP;
+  }
+
+  /* ---------- 새 엔진: PaddleOCR 한국어 (js/ocr-worker.js). 켜지지 않는 기기에서는 위 Tesseract 로 ---------- */
+  let ppP = null;
+  function ppEngine() {
+    if (!ppP) ppP = new Promise((ok, no) => {
+      if (window.__ocrForceTess || ppDead || !window.Worker || !window.DecompressionStream) { no(new Error('이 브라우저는 새 엔진을 쓸 수 없음')); return; }
+      const wk = new Worker('js/ocr-worker.js?v=' + (/v=(\d+)/.exec((document.querySelector('script[src*="js/ocr.js"]') || {}).src || '') || [0, 0])[1]);
+      const wait = new Map();
+      let seq = 0, dog = 0;
+      const die = (er) => { clearTimeout(dog); wk.terminate(); ppDead = true; ppP = null; wait.forEach((w) => w.n(er)); wait.clear(); no(er); };
+      const feed = () => { clearTimeout(dog); if (wait.size) dog = setTimeout(() => die(new Error('글자 인식 엔진이 응답하지 않음')), window.__ocrDog || 60000); }; // 메모리 부족 등으로 조용히 멈춘 경우
+      const call = (op, im, prog, box) => new Promise((y, n) => {
+        const id = ++seq;
+        wait.set(id, { y, n, prog });
+        wk.postMessage({ id, op, im, box }, im ? [im.d.buffer] : []);
+        feed();
+      });
+      wk.onmessage = (e) => {
+        const m = e.data, w = wait.get(m.id);
+        if (!w) return;
+        if (m.prog == null) wait.delete(m.id);
+        feed();
+        if (m.prog != null) { if (w.prog) w.prog(m.prog); return; }
+        if (m.err) w.n(new Error(m.err)); else w.y(m.res);
+      };
+      wk.onerror = (e) => die(new Error((e && e.message) || '글자 인식 엔진 오류'));
+      const px = (c) => ({ w: c.width, h: c.height, d: c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data });
+      const eng = {
+        pp: true,
+        page: (c, prog) => call('page', px(c), prog),
+        setParameters: async () => {},
+        recognize: async (c) => { const r = await call('line', px(c)); return { data: { text: r.text, cs: r.cs } }; }, // 한 줄 (Tesseract 와 같은 모양)
+      };
+      call('init', null, (r) => ppProg && ppProg(r)).then(() => ok(eng), (e) => { clearTimeout(dog); wk.terminate(); no(e); });
+    }).catch((e) => { console.warn('새 글자 인식 엔진을 못 켬 → 예비 엔진', e); ppP = null; throw e; });
+    return ppP;
+  }
+  let ppProg = null, ppDead = false;
+  const engine = () => ppEngine().catch(() => worker());
+
+  /** 새 엔진으로 한 장 읽기 → 화면의 줄 목록 (모양은 readCanvas 와 같음) */
+  async function readCanvasPP(w, c, prog) {
+    const W = c.width, MNY = /[+\-−–]?\s*\d[\d,.]*\s*원/;
+    const bs = (await w.page(c.color, prog)).map((b) => { const p = b.text.length - b.text.trimStart().length; return { ...b, text: b.text.trim(), lead: p }; }).filter((b) => b.text);
+    // 글자 칸 시작점: 부호 붙은 금액이 가장 많이 시작하는 x (토스는 왼쪽 로고, 그 오른쪽에 금액·이름)
+    let edge = 0;
+    {
+      const xs = bs.filter((b) => /^[+\-−–]?\s*\d[\d,.]*\s*원/.test(b.text)).map((b) => b.x0).filter((x) => x > W * 0.08 && x < W * 0.4);
+      let bn = 0;
+      for (const x of xs) { const g = xs.filter((y) => Math.abs(y - x) < W * 0.012); if (g.length > bn) { bn = g.length; edge = g.reduce((a, y) => a + y, 0) / g.length; } }
+      const names = bs.filter((b) => edge && Math.abs(b.x0 - edge) < W * 0.015 && !MNY.test(b.text)).length;
+      if (bn < 2 && !(bn === 1 && names >= 1)) edge = 0;
+      edge = Math.round(edge);
+    }
+    const useEdge = edge > 0;
+    const marks = useEdge ? rowMarks(c, edge) : [];
+    const logo = useEdge ? logoMask(c, edge) : null;
+    const keep = [];
+    for (const b of bs) {
+      if (useEdge && b.x1 < edge + 6) {
+        // 로고 칸 안의 글자: 로고 높이면 로고 글자(coupang), 아니면 날짜 줄 조각
+        const cy = Math.round((b.y0 + b.y1) / 2);
+        if (logo[Math.min(c.height - 1, cy)] || marks.some((m) => cy > m.y0 - 4 && cy < m.y1 + 4)) continue;
+      } else if (useEdge && b.x0 < edge - 20 && marks.some((m) => Math.min(m.y1, b.y1) - Math.max(m.y0, b.y0) > (b.y1 - b.y0) * 0.5)) {
+        // 로고와 글자가 한 덩어리로 잡힘 → 글자 칸부터 다시 읽기
+        const r = await lineOf(w, c.color, { x0: edge - 6, y0: b.y0, x1: b.x1, y1: b.y1 }, 1);
+        if (!r.text.trim()) continue;
+        { const kx = (b.x1 - edge + 6) / lineW; Object.assign(b, { x0: edge - 6, text: r.text.trim(), cs: r.cs.map((q) => ({ ...q, x: edge - 6 + q.x * kx })) }); }
+      }
+      keep.push(b);
+    }
+    // 놓친 글자 줄: 글자(잉크)가 있는데 아무 덩어리로도 안 잡힌 띠 → 그 띠만 다시 읽기
+    //  (연한 날짜 줄을 놓치면 아래 거래가 모두 윗날짜로 들어가고, 겹친 사진의 중복도 못 거름)
+    if (useEdge) {
+      const g = c.color.getContext('2d', { willReadFrequently: true });
+      for (const [zx0, zx1, isLeft] of [[34, edge - 14, true], [edge - 2, W - 40, false]]) {
+        const zw = Math.round(zx1 - zx0), H = c.height, d = g.getImageData(Math.round(zx0), 0, zw, H).data;
+        const lum = (i) => d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+        const on = new Uint8Array(H), right = new Int32Array(H);
+        for (let y = 0; y < H; y++) {
+          if (isLeft && logo[y]) continue;
+          const bg = lum((y * zw + zw - 1) * 4); let n = 0;
+          for (let x = 0; x < zw; x++) if (Math.abs(lum((y * zw + x) * 4) - bg) > 40) { n++; right[y] = x; }
+          on[y] = n >= 2 && n < zw * 0.9 ? 1 : 0;
+        }
+        for (let y = 0, y0 = -1, gap = 0; y <= H; y++) {
+          if (y < H && on[y]) { if (y0 < 0) y0 = y; gap = 0; continue; }
+          if (y0 < 0 || (y < H && ++gap <= 3)) continue;
+          const y1 = y - gap, bh = y1 - y0, a = y0;
+          y0 = -1; gap = 0;
+          if (bh < W * 0.015 || bh > W * 0.07 || (c.imgTop != null && a <= c.imgTop + 3) || (c.imgBot != null && y1 >= c.imgBot - 3)) continue;
+          if (keep.some((b) => b.x1 > zx0 && b.x0 < zx1 && Math.min(b.y1, y1) - Math.max(b.y0, a) > 0.4 * Math.min(bh, b.y1 - b.y0))) continue;
+          let rx = 0; for (let k = a; k < y1; k++) rx = Math.max(rx, right[k]);
+          const bx = { x0: zx0 - 8, y0: a - 8, x1: isLeft ? edge + W * 0.42 : zx0 + rx + 12, y1: y1 + 8 };
+          const r = await lineOf(w, c.color, bx, 1), t = r.text.trim();
+          const p = r.cs.length ? r.cs.reduce((s, q) => s + q.p, 0) / r.cs.length : 0;
+          if (window.__ocrDbg) console.log('edge miss', isLeft, a, y1, t, p.toFixed(2));
+          if (isLeft ? !/\d{1,2}\s*일|요일/.test(t) : p < 0.85 || t.length < 2) continue;
+          const kx = (bx.x1 - bx.x0) / lineW;
+          keep.push({ x0: bx.x0 + 8, y0: a - 4, x1: isLeft ? Math.max(edge + 20, bx.x0 + r.cs[r.cs.length - 1].x * kx + 14) : bx.x1, y1: y1 + 4, text: t, cs: r.cs.map((q) => ({ ...q, x: bx.x0 + q.x * kx })) });
+        }
+      }
+    }
+    // 같은 높이의 덩어리를 한 줄로 (이름 왼쪽·금액 오른쪽인 다른 앱 화면, 두 덩어리로 갈라진 줄)
+    keep.sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1);
+    const rows = [];
+    for (const b of keep) {
+      const r = rows.find((q) => q.some((o) => Math.min(o.y1, b.y1) - Math.max(o.y0, b.y0) > 0.55 * Math.min(o.y1 - o.y0, b.y1 - b.y0)));
+      if (r) r.push(b); else rows.push([b]);
+    }
+    const out = [];
+    for (const r of rows) {
+      r.sort((a, b) => a.x0 - b.x0);
+      const bx = { x0: Math.min(...r.map((b) => b.x0)), y0: Math.min(...r.map((b) => b.y0)), x1: Math.max(...r.map((b) => b.x1)), y1: Math.max(...r.map((b) => b.y1)) };
+      let t = wonFix(r.map((b) => b.text).join('  ').replace(/\s+[>›»]\s*$/, '')) /* 줄 끝 '>' 아이콘 */, blue = null, chk = false, fit = null;
+      const left = useEdge && bx.x0 < edge - 20;
+      const cs = r.flatMap((b) => b.cs);
+      const isAmt = /\d\s*원/.test(t) && !/[가-힣]{2}/.test(t.replace(/원/g, ''));
+      if (left && /\d\s*원/.test(t)) t = '합계 ' + t.replace(/[+\-−]\s*(?=\d)/g, ''); // 날짜 줄 칸의 금액 = 합계
+      else if (useEdge && isAmt) {
+        const ib = inkBox(c, bx, edge);
+        blue = ib.blue;
+        const got = lastAmt(t);
+        // 숫자 하나라도 덜 확실하거나 쉼표 자리가 틀리면 다르게 잘라 두 번 더 읽고 다수결
+        const low = cs.some((q) => /[\d,]/.test(q.c) && q.p < 0.9);
+        let num = got;
+        if (!got || low) {
+          const v = got ? [got] : [];
+          for (const [pad, k] of [[5, 2], [0, 1.5], [9, 1]]) { const n = lastAmt(wonFix((await lineOf(w, c.color, { x0: bx.x0 - pad, y0: bx.y0 - pad, x1: bx.x1 + pad, y1: bx.y1 + pad }, k)).text)); if (n) v.push(n); }
+          const cnt = new Map(); v.forEach((n) => cnt.set(n, (cnt.get(n) || 0) + 1));
+          const top = [...cnt].sort((a, b) => b[1] - a[1])[0];
+          if (top) num = top[0];
+          if (!top || top[1] < 3) chk = true;
+        }
+        // 글자 폭 검산용: 마지막 금액의 첫 글자부터 끝까지의 폭 (취소선 그은 원래 금액은 빼고, 부호가 안 적힌 파란 금액은 부호 없이)
+        if (num) {
+          let i = cs.length - 1, dig = 0;
+          while (i >= 0 && !/\d/.test(cs[i].c)) i--;
+          for (; i >= 0 && /[\d,.]/.test(cs[i].c); i--) dig++;
+          const sg = i >= 0 && /[+\-−–=]/.test(cs[i].c);
+          const first = sg ? i : i + 1, avgW = cs.length > 2 ? (bx.x1 - cs[first].x) / (cs.length - first) : 0;
+          if (dig) fit = { sign: sg, px: first === 0 ? bx.x1 - bx.x0 : bx.x1 - cs[first].x + avgW * 0.45 };
+        }
+        if (num) t = (blue ? '+' : '-') + num + '원' + (chk ? ' [금액 확인]' : '') + (!blue && ib.grey ? ' [회색]' : '');
+        else t += ' [금액 확인]';
+      } else if (useEdge && left && /요일|일\s*[월화수목금토일]\S?$/.test(t) && !/\d{1,2}\s*일/.test(t)) {
+        const r2 = await lineOf(w, c.color, { x0: bx.x0 - 14, y0: bx.y0 - 6, x1: bx.x1 + 8, y1: bx.y1 + 6 }, 2);
+        t = /^\D{0,2}\d{1,2}\s*일/.test(r2.text.trim()) ? r2.text.trim() : '[날짜 줄 못 읽음]';
+      }
+      out.push({ t, y: (bx.y0 + bx.y1) / 2, bbox: bx, blue, c, left: left ? bx : null, lb: bx, fit, p: cs.length ? cs.reduce((a, q) => a + q.p, 0) / cs.length : 0 });
+    }
+    // 사진 위·아래 끝에 걸려 글자가 잘린 줄: 금액이면 '잘린 줄'로 따로 보여 주고, 흐릿하게 읽힌 이름은 버림
+    for (const o of out) {
+      const top = c.imgTop != null && o.bbox.y0 <= c.imgTop + 3, bot = c.imgBot != null && o.bbox.y1 >= c.imgBot - 3;
+      if (!top && !bot) continue;
+      if (/^[+\-−–=]?\s*\d[\d,. ]{2,}/.test(o.t) && !/\d\s*원/.test(o.t)) { o.cut = true; continue; }
+      if (!/\d\s*원/.test(o.t) && (o.p < 0.9 || /[ㄱ-ㅣ]/.test(o.t) || o.t.trim().length < 2)) o.drop = true;
+    }
+    // 로고는 있는데 금액 줄이 없는 자리: 그 띠를 직접 읽어 봄
+    for (const m of marks) {
+      if (out.some((o) => /\d\s*원|금액 확인|건/.test(o.t) && Math.min(o.bbox.y1, m.y1) - Math.max(o.bbox.y0, m.y0) > -10)) continue;
+      const h = m.y1 - m.y0, y0 = Math.max(0, m.y0 - h * 0.25), y1 = m.y0 + h * 0.5;
+      const t = wonFix((await lineOf(w, c.color, { x0: edge - 6, y0, x1: Math.min(W, edge + W * 0.45), y1 }, 1)).text.trim()), n = lastAmt(t);
+      if (n) { const bx = { x0: edge, y0, x1: edge + W * 0.3, y1 }, ib = inkBox(c, bx, edge); out.push({ t: (ib.blue ? '+' : '-') + n + '원 [금액 확인]', y: (y0 + y1) / 2, bbox: bx, blue: ib.blue, c, lb: bx, rescued: true }); }
+    }
+    out.sort((a, b) => a.y - b.y);
+    return finish(w, c, out, useEdge, edge);
+  }
+  const lastAmt = (t) => { const a = [...String(t).matchAll(/(\d[\d,.\s]*\d|\d)\s*원/g)], n = a.length ? a[a.length - 1][1].replace(/\s/g, '').replace(/\./g, ',') : ''; return /^\d{1,3}(?:,\d{3})*$/.test(n) && !/^0\d/.test(n) ? n : null; };
+  let lineW = 1;
+  /** 사진의 한 부분만 k배로 키워 한 줄 읽기 */
+  async function lineOf(w, src, b, k) {
+    const x0 = Math.max(0, Math.floor(b.x0)), y0 = Math.max(0, Math.floor(b.y0)), cw = Math.max(4, Math.min(src.width, Math.ceil(b.x1)) - x0), ch = Math.max(4, Math.min(src.height, Math.ceil(b.y1)) - y0);
+    const cc = document.createElement('canvas');
+    cc.width = Math.round(cw * k); cc.height = Math.round(ch * k);
+    cc.getContext('2d').drawImage(src, x0, y0, cw, ch, 0, 0, cc.width, cc.height);
+    lineW = cc.width;
+    return (await w.recognize(cc)).data;
+  }
+  /** 금액 글자 색: blue = 들어온 돈, grey = 토스가 지출에서 뺀 흐린 글씨 */
+  function inkBox(c, bx, edge) {
+    const x0 = Math.max(0, Math.round(Math.max(bx.x0, edge - 2))), y0 = Math.max(0, Math.round(bx.y0)), ww = Math.max(1, Math.round(bx.x1) - x0), hh = Math.max(1, Math.round(bx.y1) - y0);
+    const d = c.color.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, ww, hh).data;
+    let ink = 0, blue = 0; const v = [];
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2], l = r * 0.299 + g * 0.587 + b * 0.114;
+      if (c.dark ? l < 70 : l > 200) continue;
+      ink++; v.push(l); if (b > r + 50 && b > g + 20) blue++;
+    }
+    if (ink <= 20) return { blue: null, grey: false };
+    v.sort((a, b) => (c.dark ? b - a : a - b));
+    const k = Math.max(5, Math.round(v.length * 0.3)); let m = 0; for (let i = 0; i < k && i < v.length; i++) m += v[i]; m /= Math.min(k, v.length);
+    return { blue: blue / ink > 0.35, grey: v.length >= 40 && (c.dark ? m < 165 : m > 110) };
   }
 
   async function loadBitmap(file) {
@@ -490,6 +685,12 @@
       quiet = false;
       await w.setParameters({ tessedit_pageseg_mode: '4' });
     }
+    return finish(w, c, out, useEdge, edge);
+  }
+
+  /** 마무리(두 엔진 공통): 잘린 금액 줄 빼기, 글자 폭으로 자릿수 검산, 거래 로고 자리 */
+  async function finish(w, c, out, useEdge, edge) {
+    const W = c.width;
     // 화면 끝(탭 메뉴·사진 가장자리)에 걸려 반만 보이는 금액 줄: 다른 금액 줄보다 확연히 낮으면 버림 (잘린 숫자를 잘못 읽지 않게)
     const live = out.filter((o) => !o.drop);
     const amtL = live.filter((o) => /^[+\-][\d,.]+원/.test(o.t));
@@ -522,8 +723,8 @@
       // 글자 폭 검산: 같은 사진의 금액 줄들로 '한 글자 폭'을 맞춘 뒤, 읽은 글자 수에 비해 상자가 넓거나 좁으면
       //  숫자를 빠뜨리거나 더 읽은 것('-7,300원' → '-300원') → 크게 다시 읽고, 그래도 안 맞으면 [금액 확인]
       const WT = { '1': 0.72, ',': 0.42, '-': 0.62, '+': 0.9, '원': 1.6 };
-      const wOf = (t) => { const m = /^([+\-])([\d,]+)원/.exec(t); return m ? [...(m[1] + m[2] + '원')].reduce((a, ch) => a + (WT[ch] || 1), 0) : 0; };
-      const fit = amtL.map((o) => ({ o, wt: wOf(o.t), px: o.bbox.x1 - o.bbox.x0 })).filter((x) => x.wt > 0 && x.px > 10);
+      const wOf = (t, o) => { const m = /^([+\-])([\d,]+)원/.exec(t); return m ? [...((o && o.fit && !o.fit.sign ? '' : m[1]) + m[2] + '원')].reduce((a, ch) => a + (WT[ch] || 1), 0) : 0; };
+      const fit = amtL.map((o) => ({ o, wt: wOf(o.t, o), px: o.fit ? o.fit.px : o.bbox.x1 - o.bbox.x0 })).filter((x) => x.wt > 0 && x.px > 10);
       if (fit.length >= 3) {
         const ks = fit.map((x) => x.px / x.wt).sort((a, b) => a - b), k = ks[ks.length >> 1];
         if (window.__ocrDbg) console.log('edge wfit', k.toFixed(1), JSON.stringify(fit.map((x) => [x.o.t, (x.px / x.wt / k).toFixed(2)])));
@@ -534,21 +735,21 @@
             if (r >= 0.86 && r <= 1.16) continue;
             const sign = x.o.t[0], tail = x.o.t.replace(/^[+\-][\d,]+원/, '');
             let best = null;
-            for (const [src, sc] of [[c.raw || c, 2], [c.raw || c, 3], [c, 2.5]]) {
+            for (const [src, sc] of w.pp ? [[c.color, 1], [c.color, 2], [c, 1]] : [[c.raw || c, 2], [c.raw || c, 3], [c, 2.5]]) {
               const b = x.o.bbox, cw = b.x1 - b.x0 + 20, ch = b.y1 - b.y0 + 14, pad = 16;
               const cc = document.createElement('canvas');
               cc.width = Math.round(cw * sc) + pad * 2; cc.height = Math.round(ch * sc) + pad * 2;
               const g2 = cc.getContext('2d');
               g2.fillStyle = '#fff'; g2.fillRect(0, 0, cc.width, cc.height);
               g2.drawImage(src, Math.max(0, b.x0 - 10), Math.max(0, b.y0 - 7), cw, ch, pad, pad, Math.round(cw * sc), Math.round(ch * sc));
-              if (src === c.raw) stretch(cc);
+              if (src === c.raw && !w.pp) stretch(cc);
               await w.setParameters({ tessedit_pageseg_mode: '7' });
               const rr = await w.recognize(cc);
               if (window.__ocrDbg) console.log("edge wre", sc, src === c.raw, JSON.stringify(rr.data.text));
               const ms = [...wonFix(String(rr.data.text || '')).matchAll(/(\d[\d,.\s]*?\d|\d)\s*원/g)];
               const num = ms.length ? ms[ms.length - 1][1].replace(/\s/g, '').replace(/[.,]+/g, ',') : ''; // '7,.300' · '7.300' → 7,300
               if (!/^\d{1,3}(?:,\d{3})*$/.test(num)) continue;
-              const r2 = x.px / wOf(sign + num + '원') / k;
+              const r2 = x.px / wOf(sign + num + '원', x.o) / k;
               if (r2 >= 0.86 && r2 <= 1.16 && (!best || Math.abs(r2 - 1) < Math.abs(best.r - 1))) best = { num, r: r2 };
             }
             if (best) { x.o.t = sign + best.num + '원' + tail; x.o.wfix = true; }
@@ -568,7 +769,8 @@
       c.cuts.forEach((o) => { o.cut = true; });
     }
     c.edge = useEdge ? edge : 0;
-    c.rows = useEdge ? rowMarks(c, edge) : [];
+    // 화면 위 거르개 탭('전체 카드 입·출금 투자')의 눌린 칸은 로고가 아님
+    c.rows = useEdge ? rowMarks(c, edge).filter((m) => !out.some((o) => /입\s*[ㆍ·.]?\s*출금|페이\s*[ㆍ·.]\s*기타/.test(o.t) && !/\d\s*원/.test(o.t) && Math.min(o.bbox.y1, m.y1) - Math.max(o.bbox.y0, m.y0) > 0)) : [];
     if (window.__ocrDbg) console.log('edge rows', JSON.stringify(c.rows));
     live.forEach((o) => { if (o.cut) { o.cutT = o.t; o.t = ''; } }); // 잘린 줄: 글자는 넘기지 않고 검증 화면에 그림으로만 보여줌
     return live;
@@ -654,7 +856,9 @@
       if (m.status === 'recognizing text') say(`${total > 1 ? `${cur + 1}/${total}장 ` : ''}글자 읽는 중…`, (cur + m.progress) / total);
       else if (/loading|initializ/.test(m.status) && cur === 0) say('글자 인식 준비 중… (처음 한 번은 몇 MB 받아요)', 0);
     };
-    const w = await worker();
+    ppProg = (r) => say(r < 1 ? `글자 인식 엔진 받는 중… ${Math.round(r * 100)}% (처음 한 번만, 약 20MB)` : '글자 인식 준비 중…', r * 0.1);
+    let w = await engine();
+    ppProg = null;
     const all = [], images = [], marks = [];
     for (; cur < files.length; cur++) {
       const f = files[cur];
@@ -664,7 +868,15 @@
       images.push({ name: f.name || `사진 ${cur + 1}`, type: f.type || '', bytes: f.size || 0, w: bmp.width, h: bmp.height, dark: !!(parts[0] && parts[0].dark) });
       for (const c of parts) {
         c.img = images.length - 1;
-        for (const o of await readCanvas(w, c)) {
+        const pi = parts.indexOf(c);
+        let got;
+        try { got = await (w.pp ? readCanvasPP(w, c, (r) => say(`${total > 1 ? `${cur + 1}/${total}장 ` : ''}글자 읽는 중…`, (cur + (pi + r) / parts.length) / total)) : readCanvas(w, c)); }
+        catch (e) { // 새 엔진이 도중에 멈춤 → 예비 엔진으로 이 사진부터 이어서
+          if (!w.pp) throw e;
+          console.warn('새 엔진 중단 → 예비 엔진', e);
+          ppDead = true; ppP = null; w = await worker(); got = await readCanvas(w, c);
+        }
+        for (const o of got) {
           const cy = o.bbox ? (o.bbox.y0 + o.bbox.y1) / 2 : o.y;
           if (cy < c.keep[0] || cy >= c.keep[1]) continue;
           o.img = images.length - 1;
@@ -686,8 +898,13 @@
   async function rereadAmount(li) {
     const o = last && last.lines[li];
     if (!o) return [];
-    const w = await worker();
+    const w = await engine();
     const res = [];
+    if (w.pp) { // 자르는 폭·크기·대비를 바꿔 두 번
+      const b = o.bbox;
+      for (const [src, p, k] of [[o.c.color, 6, 2], [o.c, 2, 1.25]]) { const n = lastAmt(wonFix((await lineOf(w, src, { x0: b.x0 - p, y0: b.y0 - p, x1: b.x1 + p, y1: b.y1 + p }, k)).text)); res.push(n ? +n.replace(/,/g, '') : null); }
+      return res;
+    }
     quiet = true;
     try {
       for (const [src, k] of [[o.c.raw || o.c, 2], [o.c, 1.5]]) {
@@ -730,5 +947,5 @@
   }
   const blobs = [];
 
-  window.FreeOcr = { readImages, rereadAmount, thumb, get last() { return last; }, clear: () => { last = null; blobs.splice(0).forEach((u) => URL.revokeObjectURL(u)); }, warm: () => worker().catch(() => {}) };
+  window.FreeOcr = { readImages, rereadAmount, thumb, get last() { return last; }, clear: () => { last = null; blobs.splice(0).forEach((u) => URL.revokeObjectURL(u)); }, warm: () => engine().catch(() => {}), get engine() { return ppP && !ppDead ? 'pp' : 'tess'; } };
 })();

@@ -44,7 +44,11 @@
     JSON.parse(localStorage.getItem(LS_PREF) || '{}')
   );
   const savePref = () => localStorage.setItem(LS_PREF, JSON.stringify(pref));
-  let data = JSON.parse(localStorage.getItem(LS_DATA) || 'null'); // { tx, meta } — 서버 데이터의 이 기기 사본(오프라인용)
+  /** 앱이 메모에 적던 안내 문구(예전 버전) 지우기 — 직접 쓴 메모는 그대로 */
+  const SYS_MEMO = /^(?:예전에 고친 대로|이체·충전\?|본인 계좌 이체\?|사람 이름 이체\?|예전 참고가 갈림\(.*\)|취소된 결제 \(저장 안 함\)|내 계좌 간 이체|지출 아님 \(저장 안 함, 필요하면 체크\)|날짜 확인|금액 확인|겹친 사진에선 .*원으로 읽힘)$/;
+  const cleanMemo = (m) => String(m ?? '').split(' · ').filter((x) => !SYS_MEMO.test(x.trim())).join(' · ').trim();
+  const tidy = (d) => { if (d && Array.isArray(d.tx)) for (const t of d.tx) if (t.src === 'web' && t.memo) t.memo = cleanMemo(t.memo); return d; };
+  let data = tidy(JSON.parse(localStorage.getItem(LS_DATA) || 'null')); // { tx, meta } — 서버 데이터의 이 기기 사본(오프라인용)
   let etag = localStorage.getItem(LS_DATA + ':etag') || '';
   let sync = { state: 'idle', msg: '' }; // idle | loading | ok | offline | error
   let S = null; // 계산 결과
@@ -111,7 +115,7 @@
     b.textContent = { loading: '동기화 중…', ok: '최신', offline: '오프라인 사본', error: '동기화 실패', idle: '' }[state] + (msg ? ` · ${msg}` : '');
   }
   function keepLocal(d, tag) {
-    data = d; etag = tag || '';
+    data = tidy(d); etag = tag || '';
     try { localStorage.setItem(LS_DATA, JSON.stringify(d)); localStorage.setItem(LS_DATA + ':etag', etag); } catch (e) { /* 저장 공간 부족 시 무시 */ }
     applySettings();
   }
@@ -722,7 +726,7 @@
               <td class="rn"><label><input type="checkbox" data-k="on"${t.on ? ' checked' : ''} aria-label="${n + 2}행 저장"><span>${n + 2}</span></label></td>
               <td><input class="${same ? 'same' : ''}" data-k="date" inputmode="numeric" value="${esc(d)}" aria-label="기준일자"></td>
               <td><input class="num" data-k="amount" inputmode="text" value="${esc(Number.isFinite(+t.amount) ? (+t.amount).toLocaleString() : t.amount)}" aria-label="금액"></td>
-              <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}</td>
+              <td><input data-k="desc" list="desc-list" value="${esc(t.desc)}" aria-label="사유">${t.raw && t.raw !== t.desc ? `<small>${esc(t.raw)}</small>` : ''}${t.memo ? `<small class="memo-sm">메모 ${esc(t.memo)}</small>` : ''}${t.hint ? `<small class="hint-sm">${esc(t.hint)}</small>` : ''}</td>
               <td class="tag"><select data-k="tag" aria-label="참고">${opt(t.tag === '우주' && String(t.desc).trim() === EDU ? EDU : t.tag)}</select></td>
               <td><input data-k="memo" value="${esc(t.memo)}" aria-label="메모"></td>
             </tr>${t.vf ? vfRow(t, i) : photoRow(t, i)}${t.dup ? `<tr class="xl-note" data-i="${i}"><td class="rn"></td><td colspan="4">↑ ${t.dupWeak ? '같은 날 같은 금액이 이미 있어요(이름은 다름)' : '이미 있는 내역 같아요'}: ${esc(t.dup.date.replace(/-/g, ''))} ${esc(t.dup.desc || '')} ${won(t.dup.amt)} — ${t.dupWeak ? '다른 거래면 그대로 저장' : '저장하려면 체크'}</td><td class="xl-f"></td></tr>` : ''}`;
@@ -812,7 +816,7 @@
         if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date) || isNaN(dd)) checks.push({ name: '날짜', level: 'bad', msg: '날짜 형식 오류' });
         else if (dd > today) checks.push({ name: '날짜', level: 'bad', msg: '미래 날짜' });
         else if (t.wd >= 0 && dd.getDay() !== t.wd) checks.push({ name: '날짜', level: 'bad', msg: `사진의 요일(${'일월화수목금토'[t.wd]})과 날짜가 안 맞음` });
-        else if (t.guessed || /날짜 확인/.test(t.memo || '')) checks.push({ name: '날짜', level: 'warn', msg: '날짜 줄을 확실히 못 읽어 추정' });
+        else if (t.guessed || /날짜 확인/.test(t.hint || '')) checks.push({ name: '날짜', level: 'warn', msg: '날짜 줄을 확실히 못 읽어 추정' });
         else if (t.autoMonth) checks.push({ name: '날짜', level: 'warn', msg: `달은 요일로 추정(${t.date.slice(0, 7)}) — 맞으면 표 위 「${+t.date.slice(5, 7)}월 맞음」` });
         else checks.push({ name: '날짜', level: 'ok', msg: '날짜 줄 확인' });
         // ⑤ 이름
@@ -1555,7 +1559,7 @@
     $('#tracker-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; pref.trackers.splice(+b.dataset.del, 1); saveSettings(); renderTrackers(periodMonths()); });
     $('#target-input').addEventListener('change', (e) => { const v = Math.round(+e.target.value); if (v >= 0) { pref.target = v; saveSettings(); } });
     $('#fab').addEventListener('click', () => openEntry(null));
-    $('#fab-scan').addEventListener('click', () => { if (AI_SCAN) return $('#scan-file').click(); openPaste(); }); // 달을 먼저 고를 수 있게 창만 엶
+    $('#fab-scan').addEventListener('click', () => { if (AI_SCAN) return $('#scan-file').click(); openPaste(); if (window.FreeOcr) FreeOcr.warm(); }); // 달을 먼저 고를 수 있게 창만 엶
     $('#scan-month').addEventListener('change', () => { if ($('#paste-text').value.trim() && scanItems.length) runPaste(); }); // 달을 바꾸면 다시 정리
     $('#scan-more').addEventListener('click', () => (AI_SCAN ? $('#scan-file').click() : openPaste()));
     $('#paste-go').addEventListener('click', () => runPaste());
