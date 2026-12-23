@@ -11,6 +11,8 @@ export interface MoveInput {
   aptNm: string;
   umdNm: string;
   jibun?: string;
+  /** 법정동코드 뒤 5자리 */
+  umdCd?: string;
   lawdCd: string;
   areaKey: number;
   exclusiveArea: number;

@@ -8,7 +8,6 @@ import {
 } from "@/domain/complex-extra";
 import {
   addressHasJibun,
-  CONFIDENT_MATCH,
   matchKapt,
   rankKapt,
   type KaptListItem,
@@ -99,6 +98,12 @@ function toError(code: string, msg: string) {
   return new KaptError(`K-apt 단지정보 API 오류(${code}: ${msg})`, "upstream");
 }
 
+/** dongHouseholds의 키: 산 여부-본번-부번 */
+export const jibunKey = (jibun: string | undefined) => {
+  const j = splitJibun(jibun);
+  return j ? `${j.mountain ? "1" : "0"}-${j.bun}-${j.ji}` : null;
+};
+
 type LookupTarget = Pick<Complex, "name" | "umdNm" | "region" | "jibun">;
 const n = (s?: string) =>
   s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : undefined;
@@ -114,7 +119,19 @@ export class KaptComplexInfoProvider {
       : serviceKey;
   }
 
+  /** 초당 요청 제한(23)·일시적 연결 실패(05 등)면 잠깐 쉬었다가 다시 */
   private async get(url: string, params: Record<string, string>, ttl: number) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.getOnce(url, params, ttl);
+      } catch (e) {
+        if (attempt > 3 || !/\((?:23|05|\?):|HTTP (?:429|5\d\d)/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, attempt * 700 + Math.random() * 300));
+      }
+    }
+  }
+
+  private async getOnce(url: string, params: Record<string, string>, ttl: number) {
     const u = new URL(url);
     u.search = new URLSearchParams({
       serviceKey: this.key,
@@ -257,12 +274,18 @@ export class KaptComplexInfoProvider {
       const top = rankKapt(complex, list)
         .filter((c) => c.sameDong && c.score >= 20)
         .slice(0, 3);
+      let failure = "";
       const infos = await Promise.all(
-        top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)),
+        top.map((c) =>
+          this.basis(c.item.kaptCode).catch((e: Error) => {
+            failure = `${c.item.kaptCode}: ${e.message}`;
+            return undefined;
+          }),
+        ),
       );
       // 후보를 하나도 못 열었으면 '없음'이 아니라 조회 실패
       if (top.length && infos.every((x) => !x))
-        throw new KaptError("K-apt 기본정보 응답 없음", "upstream");
+        throw new KaptError(`K-apt 기본정보 응답 없음 (${failure})`, "upstream");
       const i = infos.findIndex((info) =>
         addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun),
       );
@@ -273,11 +296,51 @@ export class KaptComplexInfoProvider {
     return m && { m, b: await this.basis(m.item.kaptCode) };
   }
 
-  /** 세대수만 (목록 화면용). 확실히 같은 단지가 아니면 null, 조회 실패는 던진다 */
-  async households(complex: LookupTarget): Promise<number | null> {
-    const found = await this.find(complex);
-    if (!found || found.m.score < CONFIDENT_MATCH) return null;
-    return n(found.b.kaptdaCnt) ?? n(found.b.hoCnt) ?? null;
+  /** 한 법정동의 건축물대장 총괄표제부 → 지번별 세대수 (여러 동 단지). 키는 jibunKey */
+  async dongHouseholds(bjdCode: string): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (let page = 1; ; page++) {
+      const { items, totalCount } = await this.get(
+        `${LEDGER_BASE}/getBrRecapTitleInfo`,
+        {
+          sigunguCd: bjdCode.slice(0, 5),
+          bjdongCd: bjdCode.slice(5),
+          numOfRows: "100",
+          pageNo: String(page),
+        },
+        30 * DAY,
+      );
+      for (const it of items) {
+        const hh = n(it.hhldCnt);
+        const k = `${it.platGbCd === "1" ? "1" : "0"}-${(it.bun ?? "").padStart(4, "0")}-${(it.ji ?? "").padStart(4, "0")}`;
+        if (hh) out.set(k, Math.max(out.get(k) ?? 0, hh));
+      }
+      if (page * 100 >= totalCount || !items.length) return out;
+    }
+  }
+
+  /** 총괄표제부가 없는 단지(동 하나): 그 지번 표제부의 공동주택 세대수 합 */
+  async titleHouseholds(bjdCode: string, jibun: string): Promise<number> {
+    const j = splitJibun(jibun);
+    if (!j) return 0;
+    const { items } = await this.get(
+      `${LEDGER_BASE}/getBrTitleInfo`,
+      {
+        sigunguCd: bjdCode.slice(0, 5),
+        bjdongCd: bjdCode.slice(5),
+        platGbCd: j.mountain ? "1" : "0",
+        bun: j.bun,
+        ji: j.ji,
+        numOfRows: "100",
+        pageNo: "1",
+      },
+      30 * DAY,
+    );
+    return items
+      .filter((it) =>
+        /공동주택|아파트/.test(`${it.mainPurpsCdNm ?? ""}${it.etcPurps ?? ""}`),
+      )
+      .reduce((s, it) => s + (n(it.hhldCnt) ?? 0), 0);
   }
 
   /** 실패해도 던지지 않고 상태로 돌려준다 (상세 화면은 그대로 보여야 하므로) */

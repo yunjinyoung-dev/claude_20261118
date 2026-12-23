@@ -109,6 +109,7 @@ function common(it: RawItem, lawdCd: string) {
     dong: str(it.aptDong),
     aptNm,
     umdNm,
+    umdCd: str(it.umdCd),
     jibun,
     roadNm: roadWithNumber(it),
     buildYear: num(it.buildYear),

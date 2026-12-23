@@ -10,9 +10,9 @@ import type { YearMonth } from "@/domain/types";
 import householdsData from "@/data/complex-households.json";
 import { getTransactionProvider } from "@/providers/transactions";
 import { readJson, writeJson } from "./blob-store";
-import { KaptComplexInfoProvider } from "@/providers/complex/kapt";
+import { jibunKey, KaptComplexInfoProvider } from "@/providers/complex/kapt";
 import { serverEnv } from "./env";
-import { regionByCode, REGIONS } from "./regions";
+import { REGIONS } from "./regions";
 import type { RegionEntry } from "@/domain/regions";
 
 const HH = (householdsData as unknown as { items: Record<string, number> })
@@ -73,7 +73,7 @@ const keysOf = (area: MoveArea) => {
     results: `${p}results.json`,
     recent: `${p}recent.json`,
     old: `${p}old.json`,
-    households: `${p}households.json`,
+    households: `${p}households-ledger.json`,
   };
 };
 const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
@@ -110,7 +110,8 @@ async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
       complexId: t.complexId,
       aptNm: t.aptNm,
       umdNm: t.umdNm,
-      jibun: HH[t.complexId] ? undefined : t.jibun, // 세대수를 찾아볼 단지만
+      // 세대수를 찾아볼 단지만
+      ...(HH[t.complexId] ? {} : { jibun: t.jibun, umdCd: t.umdCd }),
       // 단지 ID 앞자리가 아니라 요청한 시군구 코드로 묶는다
       // (화성시는 2026년 구가 생겼지만 단지 ID는 옛 코드 41590으로 나옴)
       lawdCd,
@@ -209,11 +210,11 @@ async function refreshMonths<R>(
 }
 
 /**
- * 미리 만들어 둔 목록에 세대수가 없는 단지(2026년 새 구 등)를 공동주택 단지정보에서 찾아 저장해 둔다.
- * 한 번에 HH_PER_RUN곳·HH_BUDGET_MS까지만 하고 나머지는 다음 계산 때 이어서. 0은 '찾아봤지만 없음'.
+ * 미리 만들어 둔 목록에 세대수가 없는 단지(2026년 새 구 등)를 건축물대장에서 찾아 저장해 둔다.
+ * 법정동마다 총괄표제부를 한 번에 받아 지번으로 맞추고, 없으면 그 지번의 표제부를 본다.
+ * 시간이 다 되면 나머지는 다음 계산 때 이어서. 0은 '찾아봤지만 없음'.
  */
-const HH_PER_RUN = 200;
-const HH_BUDGET_MS = 60_000;
+const HH_BUDGET_MS = 75_000;
 async function extraHouseholds(
   area: MoveArea,
   rows: MoveInput[],
@@ -223,34 +224,32 @@ async function extraHouseholds(
   const known = (await readJson<Record<string, number>>(path)) ?? {};
   if (!key || getTransactionProvider().name !== "molit") return known;
   const since = shift(todayKST(), -31);
-  const targets = new Map<string, MoveInput>();
-  for (const r of rows)
-    if (r.aptNm && r.date >= since && !HH[r.complexId] && known[r.complexId] == null)
-      targets.set(r.complexId, r);
-  const queue = [...targets.values()].slice(0, HH_PER_RUN);
-  if (!queue.length) return known;
-  const kapt = new KaptComplexInfoProvider(key);
+  const byDong = new Map<string, Map<string, MoveInput>>();
+  for (const r of rows) {
+    if (!r.umdCd || r.date < since || HH[r.complexId] || known[r.complexId] != null) continue;
+    const dong = `${r.lawdCd}${r.umdCd}`;
+    (byDong.get(dong) ?? byDong.set(dong, new Map()).get(dong)!).set(r.complexId, r);
+  }
+  if (!byDong.size) return known;
+  const ledger = new KaptComplexInfoProvider(key);
   const until = Date.now() + HH_BUDGET_MS;
   let failures = 0;
-  await Promise.all(
-    Array.from({ length: 4 }, async () => {
-      while (queue.length && Date.now() < until && failures < 10) {
-        const r = queue.shift()!;
-        try {
-          known[r.complexId] =
-            (await kapt.households({
-              name: r.aptNm,
-              umdNm: r.umdNm,
-              jibun: r.jibun,
-              region: regionByCode(r.lawdCd)!,
-            })) ?? 0;
-        } catch (e) {
-          failures++; // 다음 계산 때 다시
-          console.warn("[moves] households", r.complexId, (e as Error).message);
-        }
+  const go = () => Date.now() < until && failures < 10;
+  // 초당 요청 제한이 있어 하나씩 차례로
+  for (const [dong, list] of byDong) {
+    if (!go()) break;
+    try {
+      const recap = await ledger.dongHouseholds(dong);
+      for (const r of list.values()) {
+        const hit = recap.get(jibunKey(r.jibun) ?? "");
+        if (hit) known[r.complexId] = hit;
+        else if (go()) known[r.complexId] = await ledger.titleHouseholds(dong, r.jibun ?? "");
       }
-    }),
-  );
+    } catch (e) {
+      failures++; // 다음 계산 때 다시
+      console.warn("[moves] households", dong, (e as Error).message);
+    }
+  }
   await writeJson(path, known);
   return known;
 }

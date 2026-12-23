@@ -116,8 +116,8 @@ export async function searchComplexes(query: string, lawdCd?: string): Promise<C
 
 /* ───────────── 상세 ───────────── */
 
-const stripTrade = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: TradeRow): TradeDeal => d;
-const stripRent = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: RentRow): RentDeal => d;
+const stripTrade = ({ aptNm, umdNm, umdCd, jibun, roadNm, buildYear, ...d }: TradeRow): TradeDeal => d;
+const stripRent = ({ aptNm, umdNm, umdCd, jibun, roadNm, buildYear, ...d }: RentRow): RentDeal => d;
 
 export const MAX_MONTHS = 60;
 export const RENT_NOT_APPROVED = "전세 정보 없음: 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 승인이 필요해요.";

@@ -19,6 +19,8 @@ export interface TransactionProvider {
 export interface RowMeta {
   aptNm: string;
   umdNm: string;
+  /** 법정동코드 뒤 5자리 */
+  umdCd?: string;
   jibun?: string;
   roadNm?: string;
   buildYear?: number;
