@@ -118,4 +118,6 @@ export interface ComplexDetailResponse {
   fetchedAt: string;
   /** 같은 시군구 단지들의 최근 12개월 면적구간별 시세 (동네 비교·비슷한 단지) */
   peers?: Peer[];
+  /** 저장해 둔 자료라 서버가 뒤에서 새로 받는 중 */
+  stale?: boolean;
 }

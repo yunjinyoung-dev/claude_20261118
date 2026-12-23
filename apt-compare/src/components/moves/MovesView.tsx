@@ -3,9 +3,10 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { formatManwon, formatPercent } from "@/domain/format";
-import { HOUSEHOLD_RANGES, PYEONG_RANGES, pyeongType, type Range } from "@/domain/finder";
-import { MOVES_FORMULA, summarizeDistricts, type Move } from "@/domain/metrics/moves";
-import type { SeoulMovesResponse } from "@/server/seoul-moves";
+import { pyeongType } from "@/domain/finder";
+import { MOVES_FORMULA, summarizeDistricts } from "@/domain/metrics/moves";
+import { filterMoves, HH_ITEMS, parseHh, parsePy, PY_ITEMS, toggleHh, togglePy } from "@/domain/moves-filter";
+import { unpackMoves, type MoveItem, type MovesData, type MovesWire } from "@/domain/moves-wire";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState, Notice } from "@/components/ui/States";
@@ -18,80 +19,59 @@ const PERIODS = [
 ] as const;
 const PAGE = 30;
 const GU_PAGE = 20;
-const PY_ITEMS = PYEONG_RANGES.map((r) => [r.key, r.label] as const);
-/** 세대수 구간 (여러 개 고르기) */
-const HH_LABEL: Record<string, string> = { "0-300": "300 미만", "300-500": "300~499", "500-1000": "500~999", "1000-2000": "1,000~1,999", "2000-": "2,000 이상" };
-const HH_ITEMS = HOUSEHOLD_RANGES.map((r) => [r.key, HH_LABEL[r.key] ?? r.label] as const);
-
-const inRange = (v: number, r: Range) => v >= r.min && (r.max == null || v < r.max);
-/** 고른 평형 중 하나 AND 고른 세대수 구간 중 하나 (아무것도 안 고르면 전체) */
-function matches(m: Move, py: Range[], hh: Range[]) {
-  if (py.length && !py.some((r) => inRange(pyeongType(m.exclusiveArea), r))) return false;
-  if (hh.length && (m.households == null || !hh.some((r) => inRange(m.households!, r)))) return false;
-  return true;
-}
-/** URL "20,30" → 알려진 키만, 목록 순서대로 */
-const pickKeys = (raw: string | null, ranges: Range[]) => {
-  const set = new Set((raw ?? "").split(","));
-  return ranges.filter((r) => set.has(r.key));
-};
-
+const labels = (items: readonly (readonly [string, string])[], keys: string[]) => items.filter(([k]) => keys.includes(k)).map(([, l]) => l).join("·");
 const dot = (iso: string) => iso.slice(2).replaceAll("-", ".");
 const signed = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${formatPercent(Math.abs(r))}`;
 const tone = (r: number | null) => (r == null || Math.abs(r) < 0.0005 ? "text-slate-400" : r > 0 ? "text-[var(--up)]" : "text-[var(--down)]");
 
-/** 기기 저장: 마지막으로 받은 온전한 결과 (기간별) */
-// 서울은 이전 저장 키 그대로 (이미 저장된 결과 재사용)
-const SAVE_KEY = (days: number, area: Area) => (area === "seoul" ? `apt:moves:${days}` : `apt:moves:${area}:${days}`);
-function loadSaved(days: number, area: Area): SeoulMovesResponse | null {
+type Area = "seoul" | "gg" | "ic";
+const AREAS: readonly (readonly [Area, string])[] = [
+  ["seoul", "서울"],
+  ["gg", "경기"],
+  ["ic", "인천"],
+];
+const GU_TITLE: Record<Area, string> = { seoul: "구별", gg: "시군구별", ic: "구·군별" };
+
+/** 기기 저장: 마지막으로 받은 온전한 결과 (지역·기간별, 압축 형식) */
+const SAVE_PREFIX = "apt:moves2:";
+const SAVE_KEY = (days: number, area: Area) => `${SAVE_PREFIX}${area}:${days}`;
+function loadSaved(days: number, area: Area): MovesData | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY(days, area));
-    const d = raw ? (JSON.parse(raw) as SeoulMovesResponse) : null;
+    const d = raw ? (JSON.parse(raw) as MovesWire) : null;
     // 3일 넘은 자료는 쓰지 않는다
-    return d && d.updatedAt && Date.now() - Date.parse(d.updatedAt) < 3 * 86_400_000 ? d : null;
+    return d && d.v === 2 && Date.now() - Date.parse(d.updatedAt) < 3 * 86_400_000 ? unpackMoves(d) : null;
   } catch {
     return null;
   }
 }
-function save(days: number, area: Area, d: SeoulMovesResponse) {
+function save(days: number, area: Area, d: MovesWire) {
   try {
+    // 예전 형식(용량이 컸음)으로 저장해 둔 것은 지워 자리를 비운다
+    for (const k of Object.keys(localStorage)) if (k.startsWith("apt:moves:")) localStorage.removeItem(k);
     localStorage.setItem(SAVE_KEY(days, area), JSON.stringify(d));
   } catch {
     /* 저장 공간 부족 등은 무시 */
   }
 }
 
-type Area = "seoul" | "gg";
-const AREAS: readonly (readonly [Area, string])[] = [
-  ["seoul", "서울"],
-  ["gg", "경기"],
-];
-
-/** 서울·경기 시군구별 실거래 등락 (직전 거래 대비) */
+/** 서울·경기·인천 시군구별 실거래 등락 (직전 거래 대비) */
 export function MovesView() {
   const pathname = usePathname();
   const params = useSearchParams();
   const days = ([1, 7, 30] as const).find((d) => String(d) === params.get("days")) ?? 1;
   const sort: Sort = params.get("sort") === "up" ? "up" : "down";
   const gu = params.get("gu");
-  const area: Area = params.get("area") === "gg" ? "gg" : "seoul";
-  const areaLabel = area === "gg" ? "경기" : "서울";
+  const [area, areaLabel] = AREAS.find(([k]) => k === params.get("area")) ?? AREAS[0];
   const pyRaw = params.get("py");
   const hhRaw = params.get("hh");
-  const py = useMemo(() => pickKeys(pyRaw, PYEONG_RANGES), [pyRaw]);
-  const hh = useMemo(() => pickKeys(hhRaw, HOUSEHOLD_RANGES), [hhRaw]);
+  const py = useMemo(() => parsePy(pyRaw), [pyRaw]);
+  const hh = useMemo(() => parseHh(hhRaw), [hhRaw]);
   const filtered = py.length > 0 || hh.length > 0;
-  const toggle = (name: "py" | "hh", all: Range[], key: string | null) => {
-    if (key == null) return set({ [name]: null, gu: null });
-    // 빠르게 여러 번 눌러도 앞의 선택이 사라지지 않게, 화면 상태가 아니라 지금 주소에서 읽는다
-    const keys = new Set(pickKeys(new URLSearchParams(window.location.search).get(name), all).map((r) => r.key));
-    if (keys.has(key)) keys.delete(key);
-    else keys.add(key);
-    // 전부 고르면 '전체'와 같으니 비운다
-    const next = all.filter((r) => keys.has(r.key)).map((r) => r.key);
-    set({ [name]: next.length && next.length < all.length ? next.join(",") : null, gu: null });
-  };
-  const [state, setState] = useState<{ kind: "loading" } | { kind: "error"; message: string } | { kind: "ok"; data: SeoulMovesResponse }>({ kind: "loading" });
+  // 빠르게 여러 번 눌러도 앞의 선택이 사라지지 않게, 화면 상태가 아니라 지금 주소에서 읽는다
+  const toggle = (name: "py" | "hh", next: (raw: string | null, key: string | null) => string | null, key: string | null) =>
+    set({ [name]: next(new URLSearchParams(window.location.search).get(name), key), gu: null });
+  const [state, setState] = useState<{ kind: "loading" } | { kind: "error"; message: string } | { kind: "ok"; data: MovesData }>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const [shown, setShown] = useState(PAGE);
   const [slow, setSlow] = useState(false);
@@ -110,19 +90,20 @@ export function MovesView() {
     const ctrl = new AbortController();
     // 이 기기에 저장해 둔 마지막 결과가 있으면 바로 보여 주고, 뒤에서 최신 자료로 바꾼다
     const saved = loadSaved(days, area);
-    setState((s) => (saved ? { kind: "ok", data: saved } : s.kind === "ok" && s.data.days === days && (s.data.area ?? "seoul") === area ? s : { kind: "loading" }));
+    setState((s) => (saved ? { kind: "ok", data: saved } : s.kind === "ok" && s.data.days === days && s.data.area === area ? s : { kind: "loading" }));
     setRefreshing(true);
     setSlow(false);
     const t = setTimeout(() => setSlow(true), 4000);
-    fetch(`/api/moves?days=${days}${area === "seoul" ? "" : `&area=${area}`}`, { signal: ctrl.signal })
+    fetch(`/api/moves?days=${days}${area === "seoul" ? "" : `&area=${area}`}&v=2`, { signal: ctrl.signal })
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error);
-        const fresh = j as SeoulMovesResponse;
+        const wire = j as MovesWire;
+        const fresh = unpackMoves(wire);
         // 빠진 구가 있는 결과보다 저장해 둔 온전한 결과가 낫다
         if (fresh.warnings.length && saved) return;
         setState({ kind: "ok", data: fresh });
-        if (!fresh.warnings.length) save(days, area, fresh);
+        if (!fresh.warnings.length) save(days, area, wire);
       })
       .catch((e) => {
         if ((e as Error).name === "AbortError" || saved) return;
@@ -139,7 +120,7 @@ export function MovesView() {
   }, [days, area, retry]);
 
   const data = state.kind === "ok" ? state.data : null;
-  const moves = useMemo(() => (data ? (filtered ? data.moves.filter((m) => matches(m, py, hh)) : data.moves) : []), [data, filtered, py, hh]);
+  const moves = useMemo(() => (data ? filterMoves(data.moves, py, hh) : []), [data, py, hh]);
   const districts = useMemo(() => {
     if (!data) return [];
     const name = (cd: string) => data.districts.find((d) => d.lawdCd === cd)?.name ?? cd;
@@ -148,8 +129,8 @@ export function MovesView() {
       .map((d) => ({ ...d, name: name(d.lawdCd) }))
       .sort((a, b) => (sort === "down" ? a.median! - b.median! : b.median! - a.median!));
   }, [data, moves, sort]);
-  const list: Move[] = useMemo(() => (sort === "down" ? moves : [...moves].reverse()), [moves, sort]);
-  const guList: Move[] = useMemo(() => (gu ? list.filter((m) => m.lawdCd === gu) : []), [list, gu]);
+  const list: MoveItem[] = useMemo(() => (sort === "down" ? moves : [...moves].reverse()), [moves, sort]);
+  const guList: MoveItem[] = useMemo(() => (gu ? list.filter((m) => m.lawdCd === gu) : []), [list, gu]);
   const [guShown, setGuShown] = useState(GU_PAGE);
   // 구를 누르면 그 줄이 화면 위쪽에 오도록
   useEffect(() => {
@@ -157,7 +138,7 @@ export function MovesView() {
     if (gu) requestAnimationFrame(() => document.getElementById(`gu-${gu}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, [gu]);
   const compared = data?.moves.length ?? 0;
-  const filterText = [py.map((r) => r.label).join("·"), hh.length ? `${hh.map((r) => HH_LABEL[r.key]).join("·")}세대` : ""].filter(Boolean).join(" · ");
+  const filterText = [labels(PY_ITEMS, py), hh.length ? `${labels(HH_ITEMS, hh)}세대` : ""].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
   const fullName = (cd: string) => {
     const d = data?.districts.find((x) => x.lawdCd === cd);
@@ -183,8 +164,8 @@ export function MovesView() {
         <Segmented value={sort} items={[["down", "하락순"], ["up", "상승순"]]} onChange={(v) => set({ sort: v === "down" ? null : v })} label="정렬" />
       </div>
       <div className="-mt-2 space-y-2">
-        <ChipRow label="평형" items={PY_ITEMS} selected={py.map((r) => r.key)} onToggle={(k) => toggle("py", PYEONG_RANGES, k)} />
-        <ChipRow label="세대" items={HH_ITEMS} selected={hh.map((r) => r.key)} onToggle={(k) => toggle("hh", HOUSEHOLD_RANGES, k)} />
+        <ChipRow label="평형" items={PY_ITEMS} selected={py} onToggle={(k) => toggle("py", togglePy, k)} />
+        <ChipRow label="세대" items={HH_ITEMS} selected={hh} onToggle={(k) => toggle("hh", toggleHh, k)} />
       </div>
 
       {state.kind === "loading" && (
@@ -216,7 +197,7 @@ export function MovesView() {
           <section aria-labelledby="gu-title" className="space-y-2">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="gu-title" className="shrink-0 text-lg font-bold">
-                {area === "gg" ? "시군구별" : "구별"} {sort === "down" ? "하락순" : "상승순"}
+                {GU_TITLE[area]} {sort === "down" ? "하락순" : "상승순"}
               </h2>
               <span className="truncate text-right text-xs text-slate-400">{filterText || "변동률 중간값 · 흐린 줄은 3건 미만"}</span>
             </div>
@@ -260,7 +241,7 @@ export function MovesView() {
                           </p>
                           <ul className="divide-y divide-slate-100">
                             {guList.slice(0, guShown).map((m) => (
-                              <MoveRow key={`${m.complexId}-${m.areaKey}-${m.date}-${m.floor}-${m.price}`} m={m} gu="" />
+                              <MoveRow key={`${m.complexId}-${m.exclusiveArea}-${m.date}-${m.floor}-${m.price}`} m={m} gu="" />
                             ))}
                           </ul>
                           <div className="flex gap-2 pt-1">
@@ -294,7 +275,7 @@ export function MovesView() {
             ) : (
               <ul className="divide-y divide-slate-100 rounded-2xl bg-white px-4">
                 {list.slice(0, shown).map((m) => (
-                  <MoveRow key={`${m.complexId}-${m.areaKey}-${m.date}-${m.floor}-${m.price}`} m={m} gu={fullName(m.lawdCd)} />
+                  <MoveRow key={`${m.complexId}-${m.exclusiveArea}-${m.date}-${m.floor}-${m.price}`} m={m} gu={fullName(m.lawdCd)} />
                 ))}
               </ul>
             )}
@@ -321,7 +302,7 @@ function updatedText(iso: string) {
   return `${day} ${t}`;
 }
 
-function MoveRow({ m, gu }: { m: Move; gu: string }) {
+function MoveRow({ m, gu }: { m: MoveItem; gu: string }) {
   return (
     <li>
       <Link href={`/complex/${encodeURIComponent(m.complexId)}`} className="flex items-start justify-between gap-3 py-3 hover:opacity-80">
@@ -348,7 +329,7 @@ function MoveRow({ m, gu }: { m: Move; gu: string }) {
   );
 }
 
-/** 여러 개 고르는 칩 줄. '전체'는 선택을 비운다 */
+/** 여러 개 고르는 칩 줄. '전체'는 조건을 없앤다 */
 function ChipRow({ label, items, selected, onToggle }: { label: string; items: readonly (readonly [string, string])[]; selected: string[]; onToggle: (key: string | null) => void }) {
   const all: (readonly [string | null, string])[] = [[null, "전체"], ...items];
   return (

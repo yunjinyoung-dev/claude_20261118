@@ -8,8 +8,8 @@ import type { Complex, Region, RentDeal, TradeDeal, YearMonth } from "@/domain/t
 import { getTransactionProvider } from "@/providers/transactions";
 import { normalizeJibun, normalizeName } from "@/providers/transactions/parse";
 import { TransactionApiError, type RentRow, type TradeRow } from "@/providers/transactions/types";
-import { indexInfo, listRegionFromIndex, searchComplexIndex } from "./complex-index";
-import { REGIONS, regionByCode } from "./regions";
+import { dongOfComplex, indexInfo, listRegionFromIndex, searchComplexIndex } from "./complex-index";
+import { REGIONS, regionByCode, regionCandidates } from "./regions";
 import { KaptComplexInfoProvider } from "@/providers/complex/kapt";
 import type { ComplexInfo } from "@/domain/api";
 import { serverEnv } from "./env";
@@ -121,9 +121,31 @@ const stripRent = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: RentRow): R
 
 export const MAX_MONTHS = 60;
 
+/**
+ * 단지가 지금 속한 시군구. 구가 나뉜 곳(화성·인천)은 단지 ID에 옛 코드가 남아 있어,
+ * 후보가 여럿이면 최근 달부터 거래를 찾아 어느 구인지 정한다.
+ */
+async function regionForDetail(id: string) {
+  const cand = regionCandidates(id, dongOfComplex(id));
+  if (cand.length <= 1) return cand[0];
+  const provider = getTransactionProvider();
+  for (const ym of recentMonths(12).reverse()) {
+    const found = await Promise.all(
+      cand.map((r) =>
+        provider.getTrades(r.lawdCd, ym).then(
+          (l) => l.some((t) => t.complexId === id),
+          () => false,
+        ),
+      ),
+    );
+    const i = found.indexOf(true);
+    if (i >= 0) return cand[i];
+  }
+  return cand[0];
+}
+
 export async function getComplexDetail(id: string, monthCount: number): Promise<ComplexDetailResponse> {
-  const m = id.match(/^(\d{5})-/);
-  const region = m ? regionByCode(m[1]) : undefined;
+  const region = /^\d{5}-/.test(id) ? await regionForDetail(id) : undefined;
   if (!region) throw new NotFoundError("단지 ID 형식이 올바르지 않거나 지역 코드를 찾을 수 없습니다.");
 
   const provider = getTransactionProvider();

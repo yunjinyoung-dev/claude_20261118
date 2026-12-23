@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import type { ApiError, ComplexDetailResponse } from "@/domain/api";
+import type { ComplexDetailResponse } from "@/domain/api";
+import { fetchDetail, refetchIfStale } from "@/components/complex/fetch-detail";
 
 export type DetailState =
   | { status: "loading" }
@@ -18,6 +19,7 @@ export function useComplexDetails(ids: string[], years: number) {
 
   useEffect(() => {
     let alive = true;
+    const cancels: (() => void)[] = [];
     const need = Math.max(3, years);
     for (const id of ids) {
       const hit = memo.get(id);
@@ -26,20 +28,20 @@ export function useComplexDetails(ids: string[], years: number) {
         continue;
       }
       setStates((s) => (s[id]?.status === "ok" ? s : { ...s, [id]: { status: "loading" } }));
-      fetch(`/api/complexes/${encodeURIComponent(id)}?years=${need}`)
-        .then(async (r) => {
-          const json = await r.json();
-          if (!r.ok) throw new Error((json as ApiError).error);
-          return json as ComplexDetailResponse;
-        })
+      const apply = (data: ComplexDetailResponse) => {
+        memo.set(id, { years: need, data });
+        if (alive) setStates((s) => ({ ...s, [id]: { status: "ok", data, years: need } }));
+      };
+      fetchDetail(id, need)
         .then((data) => {
-          memo.set(id, { years: need, data });
-          if (alive) setStates((s) => ({ ...s, [id]: { status: "ok", data, years: need } }));
+          apply(data);
+          if (alive) cancels.push(refetchIfStale(data, id, need, apply));
         })
         .catch((e: Error) => alive && setStates((s) => ({ ...s, [id]: { status: "error", message: e.message || "불러오지 못했습니다." } })));
     }
     return () => {
       alive = false;
+      cancels.forEach((c) => c());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, years, retry]);

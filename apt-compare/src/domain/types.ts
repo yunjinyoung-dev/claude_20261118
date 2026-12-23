@@ -155,6 +155,8 @@ export interface NewsDigest {
   /** 어제 0시 ~ 어제 같은 시각까지 */
   yesterdayCount: number;
   fetchedAt: string;
+  /** 저장해 둔 기사라 서버가 뒤에서 새로 모으는 중 */
+  stale?: boolean;
   /** 일부 제공자/키워드가 실패한 경우 경고 (전체 실패 시에도 200 + 빈 목록) */
   warnings: string[];
   /** 검색 모드: 수집된 전체 기사(최근 2일)에서 검색어가 들어간 기사 수 */

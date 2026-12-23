@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { tradeChange } from "@/domain/metrics/overheat";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -11,7 +12,7 @@ import {
   pricePerPyeong,
   validTrades,
 } from "@/domain/aggregate";
-import type { ApiError, ComplexDetailResponse, ComplexInfo } from "@/domain/api";
+import type { ComplexDetailResponse, ComplexInfo } from "@/domain/api";
 import { defaultAreaKey, groupAreas } from "@/domain/area";
 import { ymOf } from "@/domain/dates";
 import { formatManwon } from "@/domain/format";
@@ -26,10 +27,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState, Warnings } from "@/components/ui/States";
 import { AddToCompareButton } from "@/components/compare/AddToCompareButton";
 import { DealTable } from "./DealTable";
+import { DetailError, fetchDetail, refetchIfStale } from "./fetch-detail";
 import { ListingPanel } from "./ListingPanel";
 import { ComplexInsights } from "@/components/insights/ComplexInsights";
 import { useManualListings } from "@/providers/listings/manual";
-import { PriceChart } from "./PriceChart";
 import { ComplexFacts } from "./ComplexFacts";
 import { NeighborhoodSection } from "./NeighborhoodSection";
 import { RecordBadge } from "./RecordBadge";
@@ -37,6 +38,9 @@ import { makeSeen, newTradesSince } from "@/domain/seen-trades";
 import { recordInfo } from "@/domain/metrics/neighborhood";
 import type { TradeDeal } from "@/domain/types";
 import { useSeenTrades } from "@/store/seen-trades";
+
+// 차트 라이브러리가 커서 화면이 뜬 뒤 따로 받는다
+const PriceChart = dynamic(() => import("./PriceChart").then((m) => m.PriceChart), { ssr: false, loading: () => <Skeleton className="h-64" /> });
 
 const PERIODS = [1, 3, 5] as const;
 type Period = (typeof PERIODS)[number];
@@ -61,15 +65,10 @@ export function ComplexDetail({ id }: { id: string }) {
     async (years: number) => {
       setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "loading" }));
       try {
-        const res = await fetch(`/api/complexes/${encodeURIComponent(id)}?years=${years}`);
-        const json = await res.json();
-        if (!res.ok) {
-          setLoad({ kind: "error", message: (json as ApiError).error, status: res.status });
-          return;
-        }
-        setLoad({ kind: "ok", data: json as ComplexDetailResponse, years });
-      } catch {
-        setLoad({ kind: "error", message: "네트워크 오류로 불러오지 못했습니다." });
+        setLoad({ kind: "ok", data: await fetchDetail(id, years), years });
+      } catch (e) {
+        if (e instanceof DetailError) setLoad({ kind: "error", message: e.message, status: e.status });
+        else setLoad({ kind: "error", message: "네트워크 오류로 불러오지 못했습니다." });
       }
     },
     [id],
@@ -89,13 +88,20 @@ export function ComplexDetail({ id }: { id: string }) {
   useEffect(() => {
     if (load.kind !== "ok" || load.years >= 5 || loadingLonger) return;
     setLoadingLonger(true);
-    fetch(`/api/complexes/${encodeURIComponent(id)}?years=5`)
-      .then(async (r) => (r.ok ? ((await r.json()) as ComplexDetailResponse) : null))
-      .then((d) => d && setLoad((prev) => (prev.kind === "ok" && prev.years < 5 ? { kind: "ok", data: d, years: 5 } : prev)))
+    fetchDetail(id, 5)
+      .then((d) => setLoad((prev) => (prev.kind === "ok" && prev.years < 5 ? { kind: "ok", data: d, years: 5 } : prev)))
       .catch(() => {})
       .finally(() => setLoadingLonger(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load.kind === "ok" ? load.years : 0, id]);
+
+  // 저장해 둔 자료를 받았으면 서버가 새로 만든 뒤 한 번 더 받는다
+  const loaded = load.kind === "ok" ? load : null;
+  useEffect(() => {
+    if (!loaded) return;
+    return refetchIfStale(loaded.data, id, loaded.years, (d) => setLoad((prev) => (prev.kind === "ok" && prev.years === loaded.years ? { ...prev, data: d } : prev)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded?.data, id]);
 
   const setQuery = (patch: Record<string, string | number>) => {
     const next = new URLSearchParams(params);

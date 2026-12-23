@@ -8,6 +8,24 @@ import { HeatmapSheet } from "./Heatmap";
 
 const GROUP_ORDER: MarketGroup[] = ["kr", "us", "futures", "asia", "rates", "fx", "commodity"];
 
+/** 마지막으로 받은 지수: 다음에 열 때 먼저 흐리게 보여 주고 새 값으로 바꾼다 (12시간까지) */
+const SAVE_KEY = "apt:market";
+function loadSaved(): MarketResponse | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null") as MarketResponse | null;
+    return d && Date.now() - Date.parse(d.fetchedAt) < 12 * 3600_000 ? d : null;
+  } catch {
+    return null;
+  }
+}
+function save(d: MarketResponse) {
+  try {
+    if (d.status === "ok") localStorage.setItem(SAVE_KEY, JSON.stringify(d));
+  } catch {
+    /* 저장 공간 부족 등은 무시 */
+  }
+}
+
 const fmt = (n: number, d = 2) => n.toLocaleString("ko-KR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 /**
@@ -18,6 +36,8 @@ const fmt = (n: number, d = 2) => n.toLocaleString("ko-KR", { minimumFractionDig
  */
 export function IndexTicker() {
   const [data, setData] = useState<MarketResponse | null>(null);
+  /** 저장해 둔 지난 값을 보여 주는 중 */
+  const [old, setOld] = useState(false);
   const [open, setOpen] = useState(false);
   const [map, setMap] = useState(false);
 
@@ -31,13 +51,22 @@ export function IndexTicker() {
     const load = async () => {
       try {
         const j = (await (await fetch("/api/market")).json()) as MarketResponse;
-        if (alive) setData(j);
+        if (alive) {
+          setData(j);
+          setOld(false);
+          save(j);
+        }
         schedule((j.refreshSec ?? 300) * 1000);
       } catch {
         schedule(60_000);
       }
     };
     const onVisible = () => document.visibilityState === "visible" && load();
+    const saved = loadSaved();
+    if (saved) {
+      setData(saved);
+      setOld(true);
+    }
     load();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
@@ -59,7 +88,7 @@ export function IndexTicker() {
   const main = grouped ? mainKeys.map((k) => byKey.get(k)).filter((q): q is IndexQuote => Boolean(q)) : data.quotes;
 
   return (
-    <section aria-labelledby="mk-title" className="space-y-2.5">
+    <section aria-labelledby="mk-title" aria-busy={old} className={`space-y-2.5 transition-opacity ${old ? "opacity-50" : ""}`}>
       <div className="flex items-baseline justify-between">
         <h2 id="mk-title" className="text-lg font-bold">
           시장

@@ -43,7 +43,7 @@ export interface SeoulMovesResponse {
  *  - old.json     : 그 이전 10개월 원자료 (직전 거래 찾기용, 거의 안 바뀜) → 7일마다 다시 받음
  * 국토부가 일부 구를 거절해도 저장해 둔 자료로 메워 결과가 비지 않게 한다.
  */
-export const MOVE_AREAS = ["seoul", "gg"] as const;
+export const MOVE_AREAS = ["seoul", "gg", "ic"] as const;
 export type MoveArea = (typeof MOVE_AREAS)[number];
 const AREAS: Record<
   MoveArea,
@@ -54,7 +54,16 @@ const AREAS: Record<
     list: REGIONS.filter((r) => r.sido === "서울특별시"),
     prefix: "moves/v1/",
   },
-  gg: { label: "경기", list: REGIONS.filter((r) => r.sido.startsWith("경기")), prefix: "moves/v1/gg/" },
+  gg: {
+    label: "경기",
+    list: REGIONS.filter((r) => r.sido.startsWith("경기")),
+    prefix: "moves/v1/gg/",
+  },
+  ic: {
+    label: "인천",
+    list: REGIONS.filter((r) => r.sido.startsWith("인천")),
+    prefix: "moves/v1/ic/",
+  },
 };
 const keysOf = (area: MoveArea) => {
   const p = AREAS[area].prefix;
@@ -67,9 +76,9 @@ const keysOf = (area: MoveArea) => {
 const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
 const OLD_TTL_MS = 7 * 86_400_000;
 const RECENT_MONTHS = 3;
-const TOTAL_MONTHS = 13;
+const TOTAL_MONTHS = 13; // 직전 거래는 1년 안에서 찾는다
 /** 지난 달 원자료를 한 번에 받는 최대 건수: 함수 실행 시간(300초) 안에 끝내고 저장하도록 */
-const OLD_JOBS_PER_RUN = 150; // 직전 거래는 1년 안에서 찾는다
+const OLD_JOBS_PER_RUN = 150;
 
 type Results = {
   updatedAt: string;
@@ -88,7 +97,7 @@ const shift = (iso: string, days: number) =>
   new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000)
     .toISOString()
     .slice(0, 10);
-/** 순위에 쓰는 짧은 이름: "성남시 분당구" → "분당구" (경기도 안에서 구 이름은 겹치지 않음) */
+/** 순위에 쓰는 짧은 이름: "성남시 분당구" → "분당구" (한 시도 안에서 구 이름은 겹치지 않음) */
 const shortName = (sigungu: string) => sigungu.split(" ").at(-1) ?? sigungu;
 
 async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
@@ -183,7 +192,7 @@ async function refreshMonths<R>(
     if (rows) m.gu[j.r.lawdCd] = rows;
     else failedMonths.add(j.ym);
   }
-  // 그 달 25개 구가 모두 이번에 새로 받아졌거나 처음 다 채워졌을 때 받은 시각 갱신 (일부 실패면 다음에 다시)
+  // 그 달 모든 시군구가 모두 이번에 새로 받아졌거나 처음 다 채워졌을 때 받은 시각 갱신 (일부 실패면 다음에 다시)
   for (const ym of new Set(jobs.map((j) => j.ym))) {
     const full = jobs.filter((j) => j.ym === ym).length === list.length;
     if (!failedMonths.has(ym) && (full || store[ym].fetchedAt === 0))

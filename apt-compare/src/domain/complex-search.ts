@@ -28,7 +28,7 @@ const stemOf = (s: string) => s.replace(/제?\d+(?:단지|차)$/, "");
  *   (실거래 자료의 단지명은 "방화동동부센트레빌(875번지)"처럼 흔히 부르는 이름과 다를 수 있어서)
  * - 정렬: 주소 일치 > 단지명 완전 일치 > 단지명이 검색어로 시작 > 포함 > 단어가 모두 단지명에 > 번호 뗀 이름 > 지역과 섞여 일치, 같으면 거래 많은 순
  */
-export function searchIndex(rawQuery: string, rows: IndexRow[], regionOf: (lawdCd: string) => RegionEntry | undefined, limit = 60) {
+export function searchIndex(rawQuery: string, rows: IndexRow[], regionOf: (id: string, umdNm: string) => RegionEntry | undefined, limit = 60) {
   // "방화대로 45길" → "방화대로45길"
   const query = rawQuery.replace(/(대로|로)\s+(\d+번?(?:길|가길))/g, "$1$2");
   const tokens = query.split(/\s+/).map(normalize).filter(Boolean);
@@ -52,7 +52,7 @@ export function searchIndex(rawQuery: string, rows: IndexRow[], regionOf: (lawdC
   const hits: IndexHit[] = [];
   for (const row of rows) {
     const name = normalize(row[1]);
-    const region = regionOf(row[0].slice(0, 5));
+    const region = regionOf(row[0], row[2]);
     if (!region) continue;
     const place = normalize(`${region.sido}${shortSido(region.sido)}${region.sigungu}${row[2]}`);
     let score = 0;

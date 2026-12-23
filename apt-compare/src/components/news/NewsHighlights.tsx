@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { NewsArticle, NewsDigest } from "@/domain/types";
 import { useInterestTerms } from "@/store/interest";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { fetchNews } from "./fetch-news";
 import { HeadlineCard, NewsRow, pickHeadlines } from "./NewsCard";
 
 /** 홈: 지금 가장 큰 소식 3개 + 관심지역 기사 몇 개, 나머지는 뉴스 탭으로 */
@@ -15,15 +16,12 @@ export function NewsHighlights() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ view: "home" });
     if (key) params.set("interest", key);
-    fetch(`/api/news?${params}`, { signal: ctrl.signal })
-      .then((r) => r.json() as Promise<NewsDigest>)
-      .then((d) => {
-        setNow(new Date());
-        setData(d);
-      })
-      .catch((e) => (e as Error).name !== "AbortError" && setData("error"));
+    fetchNews(params, ctrl.signal, (d) => {
+      setNow(new Date());
+      setData(d);
+    }).catch((e) => (e as Error).name !== "AbortError" && setData("error"));
     return () => ctrl.abort();
   }, [key]);
 

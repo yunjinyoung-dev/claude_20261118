@@ -1,5 +1,5 @@
 /**
- * 서울 실거래 등락: 고른 기간(직전일·7일·30일)에 계약된 매매마다
+ * 실거래 등락: 고른 기간(직전일·7일·30일)에 계약된 매매마다
  * 같은 단지·같은 평형의 '직전 거래'와 비교한 변동률.
  * 구별로 묶어 하락순·상승순으로 보여 준다.
  */
@@ -98,8 +98,8 @@ export function computeMoves(rows: MoveInput[], from: ISODate, to: ISODate): { m
 }
 
 /** 비교된 거래를 구별로 묶어 중간값·오름/내림 건수 (counts 없으면 비교 건수를 기간 건수로) */
-export function summarizeDistricts(moves: Move[], counts?: Map<string, number>): DistrictMove[] {
-  const byGu = new Map<string, Move[]>();
+export function summarizeDistricts(moves: Pick<Move, "lawdCd" | "ratio">[], counts?: Map<string, number>): DistrictMove[] {
+  const byGu = new Map<string, Pick<Move, "lawdCd" | "ratio">[]>();
   for (const m of moves) (byGu.get(m.lawdCd) ?? byGu.set(m.lawdCd, []).get(m.lawdCd)!).push(m);
   const keys = counts ? [...counts.entries()] : [...byGu.entries()].map(([k, v]) => [k, v.length] as const);
   return keys.map(([lawdCd, count]) => {

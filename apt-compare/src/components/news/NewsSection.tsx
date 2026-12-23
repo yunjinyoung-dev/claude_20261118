@@ -6,6 +6,7 @@ import { useInterestTerms } from "@/store/interest";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/States";
+import { fetchNews } from "./fetch-news";
 import { HeadlineCard, NewsRow, pickHeadlines } from "./NewsCard";
 import { IMPORTANCE_FORMULA } from "@/domain/news-importance";
 
@@ -32,19 +33,16 @@ export function NewsSection({ page = false }: { page?: boolean }) {
   useEffect(() => {
     const ctrl = new AbortController();
     setLoad((prev) => (prev.kind === "ok" ? prev : { kind: "loading" }));
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ view: "page" });
     if (interestKey) params.set("interest", interestKey);
     if (tab !== "all") params.set("cat", tab);
     if (q) params.set("q", q);
     setBusy(true);
-    fetch(`/api/news?${params}`, { signal: ctrl.signal })
-      .then((r) => r.json() as Promise<NewsDigest>)
-      .then((data) => {
-        setNow(new Date());
-        setLoad({ kind: "ok", data });
-        setBusy(false);
-      })
-      .catch((e) => {
+    fetchNews(params, ctrl.signal, (data) => {
+      setNow(new Date());
+      setLoad({ kind: "ok", data });
+      setBusy(false);
+    }).catch((e) => {
         if ((e as Error).name !== "AbortError") {
           setLoad({ kind: "error", message: "뉴스를 불러오지 못했습니다." });
           setBusy(false);

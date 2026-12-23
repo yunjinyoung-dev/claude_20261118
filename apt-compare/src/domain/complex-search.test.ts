@@ -4,7 +4,7 @@ import { searchIndex, type IndexRow } from "./complex-search";
 import type { RegionEntry } from "./regions";
 
 const R = data as RegionEntry[];
-const regionOf = (c: string) => R.find((r) => r.lawdCd === c);
+const regionOf = (id: string) => R.find((r) => r.lawdCd === id.slice(0, 5));
 const rows: IndexRow[] = [
   ["11710-6346", "잠실엘스", "잠실동", 2008, 120, "2026-11-20"],
   ["11710-7000", "헬리오시티", "가락동", 2018, 300, "2026-11-30"],

@@ -7,9 +7,6 @@ import Link from "next/link";
 import { FormulaTip } from "@/components/ui/FormulaTip";
 import { configStatus } from "@/server/env";
 
-// 키 설정 여부를 요청 때마다 확인 (빌드 시점 고정 방지)
-export const dynamic = "force-dynamic";
-
 /**
  * 홈 = "오늘 한눈에"
  * 검색(시작점) → 시장 한 줄 → 내 단지(비교·최근 본) → 지금 큰 소식 (전체 뉴스·비교·찾기는 아래 탭)
@@ -29,8 +26,8 @@ export default function Home() {
       <IndexTicker />
       <Link href="/moves" className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 hover:bg-slate-50">
         <span>
-          <span className="block font-bold">서울·경기 실거래 등락</span>
-          <span className="block text-xs text-slate-500">직전일 계약을 직전 거래와 비교해 구별 하락순·상승순으로</span>
+          <span className="block font-bold">수도권 실거래 등락</span>
+          <span className="block text-xs text-slate-500">서울·경기·인천 계약을 직전 거래와 비교해 구별로</span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">
           <span className="text-[var(--down)]">▼</span>

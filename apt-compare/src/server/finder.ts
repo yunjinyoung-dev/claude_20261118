@@ -3,6 +3,7 @@ import index from "@/data/complex-index.json";
 import market from "@/data/complex-market.json";
 import households from "@/data/complex-households.json";
 import type { FinderRow } from "@/domain/finder";
+import { regionOfComplex } from "./regions";
 
 type IndexItem = [string, string, string, number | null, number, string | null, string | null, string | null];
 type MarketItem = [string, string, [number, number, number, number, string][]];
@@ -25,7 +26,7 @@ export function finderRows(): FinderRow[] {
         id,
         name: m[1],
         umdNm: m[2],
-        lawdCd: id.slice(0, 5),
+        lawdCd: regionOfComplex(id, m[2])?.lawdCd ?? id.slice(0, 5),
         buildYear: m[3] ?? undefined,
         households: hh.items[id],
         areas: areas.map(([exclusive, median, count, last, lastDate]) => ({ exclusive, median, count, last, lastDate })),

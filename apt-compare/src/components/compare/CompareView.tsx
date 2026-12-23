@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,13 +15,17 @@ import { useAllComplexMeta } from "@/store/complex-meta";
 import { useCompareBasket, type BasketItem } from "@/store/compare";
 import { ComplexSearch } from "@/components/search/ComplexSearch";
 import { SampleBanner } from "@/components/ui/SampleBanner";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState, Notice, Warnings } from "@/components/ui/States";
 import { toast } from "@/components/ui/Toast";
-import { CompareChart, type ChartSeries } from "./CompareChart";
+import type { ChartSeries } from "./CompareChart";
 import { CompareTable, type TableColumn } from "./CompareTable";
 import { useComplexDetails } from "./useComplexDetails";
 import { columnMetrics } from "./columnMetrics";
-import { CompareInsights } from "./CompareInsights";
+
+// 차트 라이브러리가 커서 화면이 뜬 뒤 따로 받는다
+const CompareChart = dynamic(() => import("./CompareChart").then((m) => m.CompareChart), { ssr: false, loading: () => <Skeleton className="h-72" /> });
+const CompareInsights = dynamic(() => import("./CompareInsights").then((m) => m.CompareInsights), { ssr: false, loading: () => <Skeleton className="h-72" /> });
 
 const PERIODS = [1, 3, 5] as const;
 type Metric = "price" | "pyeong";
