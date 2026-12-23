@@ -43,16 +43,6 @@ export interface SeoulMovesResponse {
  *  - old.json     : 그 이전 10개월 원자료 (직전 거래 찾기용, 거의 안 바뀜) → 7일마다 다시 받음
  * 국토부가 일부 구를 거절해도 저장해 둔 자료로 메워 결과가 비지 않게 한다.
  */
-/**
- * 경기도 시군구. 화성시는 2026년 구가 생겼지만 실거래 자료는 아직 옛 코드(41590 화성시)로 나와서
- * 새 구 코드(만세·효행·병점·동탄) 대신 화성시 하나로 받는다.
- */
-function gyeonggi(): RegionEntry[] {
-  const list = REGIONS.filter((r) => r.sido.startsWith("경기") && !r.sigungu.startsWith("화성시 "));
-  if (!list.some((r) => r.lawdCd === "41590")) list.push({ lawdCd: "41590", sido: "경기도", sigungu: "화성시", dongs: [] });
-  return list;
-}
-
 export const MOVE_AREAS = ["seoul", "gg"] as const;
 export type MoveArea = (typeof MOVE_AREAS)[number];
 const AREAS: Record<
@@ -64,7 +54,7 @@ const AREAS: Record<
     list: REGIONS.filter((r) => r.sido === "서울특별시"),
     prefix: "moves/v1/",
   },
-  gg: { label: "경기", list: gyeonggi(), prefix: "moves/v1/gg/" },
+  gg: { label: "경기", list: REGIONS.filter((r) => r.sido.startsWith("경기")), prefix: "moves/v1/gg/" },
 };
 const keysOf = (area: MoveArea) => {
   const p = AREAS[area].prefix;
@@ -108,7 +98,9 @@ async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
       complexId: t.complexId,
       aptNm: t.aptNm,
       umdNm: t.umdNm,
-      lawdCd: t.complexId.slice(0, 5),
+      // 단지 ID 앞자리가 아니라 요청한 시군구 코드로 묶는다
+      // (화성시는 2026년 구가 생겼지만 단지 ID는 옛 코드 41590으로 나옴)
+      lawdCd,
       areaKey: t.areaKey,
       exclusiveArea: t.exclusiveArea,
       floor: t.floor,
