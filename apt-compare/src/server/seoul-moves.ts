@@ -285,6 +285,10 @@ async function rebuild(area: MoveArea): Promise<Results> {
       OLD_JOBS_PER_RUN,
     ),
   ]);
+  // 지금 목록에 없는 지역(예: 화성시 새 구 코드) 자료는 버림 → 같은 거래가 두 번 들어가지 않게
+  const codes = new Set(list.map((r) => r.lawdCd));
+  for (const st of [recentStore, oldStore] as MonthStore<unknown>[])
+    for (const m of Object.values(st)) for (const k of Object.keys(m.gu)) if (!codes.has(k)) delete m.gu[k];
   // 범위를 벗어난 달은 버림
   for (const ym of Object.keys(recentStore))
     if (!recentYms.includes(ym as YearMonth))
