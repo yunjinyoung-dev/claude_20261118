@@ -8,6 +8,7 @@ import {
 } from "@/domain/complex-extra";
 import {
   addressHasJibun,
+  CONFIDENT_MATCH,
   matchKapt,
   rankKapt,
   type KaptListItem,
@@ -97,6 +98,10 @@ function toError(code: string, msg: string) {
   }
   return new KaptError(`K-apt 단지정보 API 오류(${code}: ${msg})`, "upstream");
 }
+
+type LookupTarget = Pick<Complex, "name" | "umdNm" | "region" | "jibun">;
+const n = (s?: string) =>
+  s && Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : undefined;
 
 export class KaptComplexInfoProvider {
   readonly name = "kapt";
@@ -242,43 +247,52 @@ export class KaptComplexInfoProvider {
     }
   }
 
+  /** 같은 단지를 찾아 기본정보까지 받는다 */
+  private async find(
+    complex: LookupTarget,
+  ): Promise<{ m: { item: KaptListItem; score: number }; b: RawItem } | null> {
+    const list = await this.listSigungu(complex.region.lawdCd);
+    // 1) 같은 동에서 이름이 비슷한 후보 3곳의 주소를 열어 실거래 지번과 같은 곳을 고른다 (가장 확실)
+    if (complex.jibun) {
+      const top = rankKapt(complex, list)
+        .filter((c) => c.sameDong && c.score >= 20)
+        .slice(0, 3);
+      const infos = await Promise.all(
+        top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)),
+      );
+      // 후보를 하나도 못 열었으면 '없음'이 아니라 조회 실패
+      if (top.length && infos.every((x) => !x))
+        throw new KaptError("K-apt 기본정보 응답 없음", "upstream");
+      const i = infos.findIndex((info) =>
+        addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun),
+      );
+      if (i >= 0) return { m: { item: top[i].item, score: 100 }, b: infos[i]! };
+    }
+    // 2) 주소로 못 찾으면 이름만으로
+    const m = matchKapt(complex, list);
+    return m && { m, b: await this.basis(m.item.kaptCode) };
+  }
+
+  /** 세대수만 (목록 화면용). 확실히 같은 단지가 아니면 null, 조회 실패는 던진다 */
+  async households(complex: LookupTarget): Promise<number | null> {
+    const found = await this.find(complex);
+    if (!found || found.m.score < CONFIDENT_MATCH) return null;
+    return n(found.b.kaptdaCnt) ?? n(found.b.hoCnt) ?? null;
+  }
+
   /** 실패해도 던지지 않고 상태로 돌려준다 (상세 화면은 그대로 보여야 하므로) */
   async lookup(
-    complex: Pick<Complex, "name" | "umdNm" | "region" | "jibun">,
+    complex: LookupTarget,
   ): Promise<ComplexInfo> {
     if (Date.now() - this.authFailedAt < 10 * 60_000) return unavailableAuth;
     try {
-      const list = await this.listSigungu(complex.region.lawdCd);
-      // 1) 같은 동에서 이름이 비슷한 후보 3곳의 주소를 열어 실거래 지번과 같은 곳을 고른다 (가장 확실)
-      let m: { item: KaptListItem; score: number } | null = null;
-      let b: RawItem | undefined;
-      if (complex.jibun) {
-        const top = rankKapt(complex, list)
-          .filter((c) => c.sameDong && c.score >= 20)
-          .slice(0, 3);
-        const infos = await Promise.all(
-          top.map((c) => this.basis(c.item.kaptCode).catch(() => undefined)),
-        );
-        const i = infos.findIndex((info) =>
-          addressHasJibun(info?.kaptAddr, complex.umdNm, complex.jibun),
-        );
-        if (i >= 0) {
-          m = { item: top[i].item, score: 100 };
-          b = infos[i];
-        }
-      }
-      // 2) 주소로 못 찾으면 이름만으로
-      m ??= matchKapt(complex, list);
-      if (!m)
+      const found = await this.find(complex);
+      if (!found)
         return {
           status: "not_matched",
           message: "공동주택 단지정보에서 같은 단지를 찾지 못했어요.",
         };
-      b ??= await this.basis(m.item.kaptCode);
-      const n = (s?: string) =>
-        s && Number.isFinite(Number(s)) && Number(s) > 0
-          ? Number(s)
-          : undefined;
+      const { m, b } = found;
       const households = n(b.kaptdaCnt) ?? n(b.hoCnt);
       if (!households)
         return {

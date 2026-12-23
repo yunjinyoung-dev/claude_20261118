@@ -14,8 +14,8 @@ import { ErrorState, Notice } from "@/components/ui/States";
 type Sort = "down" | "up";
 const PERIODS = [
   [1, "직전일"],
-  [7, "최근 7일"],
-  [30, "최근 30일"],
+  [7, "7일"],
+  [30, "30일"],
 ] as const;
 const PAGE = 30;
 const GU_PAGE = 20;
@@ -137,6 +137,8 @@ export function MovesView() {
     setGuShown(GU_PAGE);
     if (gu) requestAnimationFrame(() => document.getElementById(`gu-${gu}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, [gu]);
+  // 세대수 조건을 걸면 세대수를 모르는 단지는 빠지므로 몇 건인지 알려 준다
+  const unknownHh = useMemo(() => (data && hh.length ? filterMoves(data.moves, py, []).filter((m) => m.households == null).length : 0), [data, py, hh]);
   const compared = data?.moves.length ?? 0;
   const filterText = [labels(PY_ITEMS, py), hh.length ? `${labels(HH_ITEMS, hh)}세대` : ""].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
@@ -201,6 +203,7 @@ export function MovesView() {
               </h2>
               <span className="truncate text-right text-xs text-slate-400">{filterText || "변동률 중간값 · 흐린 줄은 3건 미만"}</span>
             </div>
+            {unknownHh > 0 && <p className="text-xs text-slate-500">세대수를 알 수 없는 단지의 거래 {unknownHh.toLocaleString()}건은 빠졌어요.</p>}
             {districts.length === 0 ? (
               <p className="rounded-2xl bg-white p-4 text-sm text-slate-500">
                 {filtered ? "이 조건에 맞는 거래가 없어요. 평형·단지 조건을 넓히거나 기간을 늘려 보세요." : "비교할 수 있는 거래가 없어요."}
@@ -307,10 +310,12 @@ function MoveRow({ m, gu }: { m: MoveItem; gu: string }) {
     <li>
       <Link href={`/complex/${encodeURIComponent(m.complexId)}`} className="flex items-start justify-between gap-3 py-3 hover:opacity-80">
         <div className="min-w-0">
-          <p className="truncate font-semibold">{m.aptNm}</p>
+          <p className="flex items-baseline gap-1.5">
+            <span className="truncate font-semibold">{m.aptNm}</span>
+            {m.households ? <span className="shrink-0 text-[11px] text-slate-400">{m.households.toLocaleString()}세대</span> : null}
+          </p>
           <p className="truncate text-xs text-slate-500">
             {gu} {m.umdNm} · {Math.round(m.exclusiveArea)}㎡({pyeongType(m.exclusiveArea)}평){m.floor != null ? ` · ${m.floor}층` : ""} · {dot(m.date)}
-            {m.households ? ` · ${m.households.toLocaleString()}세대` : ""}
           </p>
           <p className="truncate text-[11px] text-slate-400">
             직전 {formatManwon(m.prev.price)} ({dot(m.prev.date)}

@@ -120,6 +120,7 @@ const stripTrade = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: TradeRow):
 const stripRent = ({ aptNm, umdNm, jibun, roadNm, buildYear, ...d }: RentRow): RentDeal => d;
 
 export const MAX_MONTHS = 60;
+export const RENT_NOT_APPROVED = "전세 정보 없음: 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 승인이 필요해요.";
 
 /**
  * 단지가 지금 속한 시군구. 구가 나뉜 곳(화성·인천)은 단지 ID에 옛 코드가 남아 있어,
@@ -157,7 +158,7 @@ export async function getComplexDetail(id: string, monthCount: number): Promise<
       rows: [] as RentRow[],
       warnings: [
         e instanceof TransactionApiError && e.code === "auth"
-          ? "전세 정보 없음: 「국토교통부_아파트 전월세 실거래가 자료」 활용신청 승인이 필요해요."
+          ? RENT_NOT_APPROVED
           : `전세 정보를 잠시 불러오지 못했어요: ${(e as Error).message}`,
       ],
     })),

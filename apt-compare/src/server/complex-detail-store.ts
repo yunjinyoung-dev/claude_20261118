@@ -2,7 +2,7 @@ import "server-only";
 import type { ComplexDetailResponse } from "@/domain/api";
 import { recentMonths } from "@/domain/dates";
 import { blobEnabled, readJson, writeJson } from "./blob-store";
-import { getComplexDetail } from "./complex-service";
+import { getComplexDetail, RENT_NOT_APPROVED } from "./complex-service";
 
 /*
  * 단지 상세는 처음 조회하면 공공데이터를 수십 번 불러 10초 넘게 걸린다.
@@ -13,8 +13,8 @@ const MAX_AGE_MS = 14 * 86_400_000;
 
 const path = (id: string, months: number) => `detail/v1/${id}-${months}.json`;
 
-/** 빠진 달이 있거나 세대수 조회가 실패한 결과는 저장하지 않는다 */
-const complete = (d: ComplexDetailResponse) => d.source === "molit" && d.warnings.length === 0 && d.info?.status !== "error";
+/** 빠진 달이 있거나 세대수 조회가 실패한 결과는 저장하지 않는다 (전월세 활용신청 전 안내는 늘 붙으므로 괜찮음) */
+const complete = (d: ComplexDetailResponse) => d.source === "molit" && d.warnings.every((w) => w === RENT_NOT_APPROVED) && d.info?.status !== "error";
 
 export async function loadComplexDetail(id: string, months: number): Promise<{ data: ComplexDetailResponse; background?: () => Promise<void> }> {
   // 저장 경로로 쓰므로 정해진 형식의 ID만

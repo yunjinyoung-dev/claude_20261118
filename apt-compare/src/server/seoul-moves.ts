@@ -10,7 +10,9 @@ import type { YearMonth } from "@/domain/types";
 import householdsData from "@/data/complex-households.json";
 import { getTransactionProvider } from "@/providers/transactions";
 import { readJson, writeJson } from "./blob-store";
-import { REGIONS } from "./regions";
+import { KaptComplexInfoProvider } from "@/providers/complex/kapt";
+import { serverEnv } from "./env";
+import { regionByCode, REGIONS } from "./regions";
 import type { RegionEntry } from "@/domain/regions";
 
 const HH = (householdsData as unknown as { items: Record<string, number> })
@@ -71,6 +73,7 @@ const keysOf = (area: MoveArea) => {
     results: `${p}results.json`,
     recent: `${p}recent.json`,
     old: `${p}old.json`,
+    households: `${p}households.json`,
   };
 };
 const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
@@ -107,6 +110,7 @@ async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
       complexId: t.complexId,
       aptNm: t.aptNm,
       umdNm: t.umdNm,
+      jibun: HH[t.complexId] ? undefined : t.jibun, // 세대수를 찾아볼 단지만
       // 단지 ID 앞자리가 아니라 요청한 시군구 코드로 묶는다
       // (화성시는 2026년 구가 생겼지만 단지 ID는 옛 코드 41590으로 나옴)
       lawdCd,
@@ -204,6 +208,53 @@ async function refreshMonths<R>(
   return { missing, changed: jobs.length > 0 && results.some((x) => x.rows) };
 }
 
+/**
+ * 미리 만들어 둔 목록에 세대수가 없는 단지(2026년 새 구 등)를 공동주택 단지정보에서 찾아 저장해 둔다.
+ * 한 번에 HH_PER_RUN곳·HH_BUDGET_MS까지만 하고 나머지는 다음 계산 때 이어서. 0은 '찾아봤지만 없음'.
+ */
+const HH_PER_RUN = 200;
+const HH_BUDGET_MS = 60_000;
+async function extraHouseholds(
+  area: MoveArea,
+  rows: MoveInput[],
+): Promise<Record<string, number>> {
+  const key = serverEnv.dataGoKrKey();
+  const path = keysOf(area).households;
+  const known = (await readJson<Record<string, number>>(path)) ?? {};
+  if (!key || getTransactionProvider().name !== "molit") return known;
+  const since = shift(todayKST(), -31);
+  const targets = new Map<string, MoveInput>();
+  for (const r of rows)
+    if (r.aptNm && r.date >= since && !HH[r.complexId] && known[r.complexId] == null)
+      targets.set(r.complexId, r);
+  const queue = [...targets.values()].slice(0, HH_PER_RUN);
+  if (!queue.length) return known;
+  const kapt = new KaptComplexInfoProvider(key);
+  const until = Date.now() + HH_BUDGET_MS;
+  let failures = 0;
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (queue.length && Date.now() < until && failures < 10) {
+        const r = queue.shift()!;
+        try {
+          known[r.complexId] =
+            (await kapt.households({
+              name: r.aptNm,
+              umdNm: r.umdNm,
+              jibun: r.jibun,
+              region: regionByCode(r.lawdCd)!,
+            })) ?? 0;
+        } catch (e) {
+          failures++; // 다음 계산 때 다시
+          console.warn("[moves] households", r.complexId, (e as Error).message);
+        }
+      }
+    }),
+  );
+  await writeJson(path, known);
+  return known;
+}
+
 /** 원자료로 기간별 결과 계산 */
 function compute(
   area: MoveArea,
@@ -211,6 +262,7 @@ function compute(
   days: MovePeriod,
   warnings: string[],
   updatedAt: string,
+  extra: Record<string, number>,
 ): SeoulMovesResponse {
   const today = todayKST();
   const yesterday = shift(today, -1);
@@ -235,7 +287,10 @@ function compute(
       return { ...d, name: shortName(full), fullName: full };
     }),
     moves: moves
-      .map((m) => (HH[m.complexId] ? { ...m, households: HH[m.complexId] } : m))
+      .map((m) => {
+        const households = HH[m.complexId] || extra[m.complexId];
+        return households ? { ...m, households } : m;
+      })
       .sort((a, b) => a.ratio - b.ratio),
     warnings,
     source: getTransactionProvider().name,
@@ -320,12 +375,13 @@ async function rebuild(area: MoveArea): Promise<Results> {
         `일부 지역 자료를 아직 못 받았어요(${[...missing].map(shortName).join(", ")}). 잠시 뒤 새로고침하면 채워져요.`,
       ]
     : [];
+  const extra = await extraHouseholds(area, rows);
   const updatedAt = new Date().toISOString();
   const doc: Results = {
     updatedAt,
     complete: missing.size === 0,
     results: Object.fromEntries(
-      MOVE_PERIODS.map((d) => [d, compute(area, rows, d, warnings, updatedAt)]),
+      MOVE_PERIODS.map((d) => [d, compute(area, rows, d, warnings, updatedAt, extra)]),
     ) as Results["results"],
   };
   if (doc.complete) await writeJson(KEY.results, doc); // 빠진 지역이 있는 결과는 저장하지 않음

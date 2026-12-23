@@ -10,6 +10,7 @@ export interface MoveInput {
   complexId: string;
   aptNm: string;
   umdNm: string;
+  jibun?: string;
   lawdCd: string;
   areaKey: number;
   exclusiveArea: number;
