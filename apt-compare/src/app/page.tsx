@@ -29,7 +29,7 @@ export default function Home() {
       <IndexTicker />
       <Link href="/moves" className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 hover:bg-slate-50">
         <span>
-          <span className="block font-bold">서울 실거래 등락</span>
+          <span className="block font-bold">서울·경기 실거래 등락</span>
           <span className="block text-xs text-slate-500">직전일 계약을 직전 거래와 비교해 구별 하락순·상승순으로</span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">

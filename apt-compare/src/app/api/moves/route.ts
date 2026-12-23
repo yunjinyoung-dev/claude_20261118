@@ -1,9 +1,11 @@
 import { after, type NextRequest } from "next/server";
 import {
-  getSeoulMoves,
+  getMoves,
+  MOVE_AREAS,
   MOVE_PERIODS,
-  refreshSeoulMoves,
-  warmSeoulMoves,
+  refreshMoves,
+  warmMoves,
+  type MoveArea,
   type MovePeriod,
 } from "@/server/seoul-moves";
 
@@ -11,9 +13,9 @@ import {
 export const maxDuration = 300;
 
 /**
- * GET /api/moves?days=1|7|30 — 서울 구별 실거래 등락 (직전 거래 대비)
+ * GET /api/moves?days=1|7|30&area=seoul|gg — 서울·경기 실거래 등락 (직전 거래 대비)
  * 저장해 둔 결과를 바로 주고, 3시간 지났으면 응답 뒤에 새로 계산한다.
- * &warm=1: 빠진 구가 없을 때까지 새로 받아 저장 (매일 새벽 Vercel Cron)
+ * &warm=1: 빠진 지역이 없을 때까지 새로 받아 저장 (매일 새벽 Vercel Cron)
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
@@ -21,13 +23,18 @@ export async function GET(req: NextRequest) {
   const days: MovePeriod = (MOVE_PERIODS as readonly number[]).includes(d)
     ? (d as MovePeriod)
     : 1;
+  const area: MoveArea = (MOVE_AREAS as readonly string[]).includes(
+    sp.get("area") ?? "",
+  )
+    ? (sp.get("area") as MoveArea)
+    : "seoul";
   try {
-    const warm = sp.get("warm") === "1" ? await warmSeoulMoves() : null;
-    const { data, stale } = await getSeoulMoves(days);
+    const warm = sp.get("warm") === "1" ? await warmMoves(area) : null;
+    const { data, stale } = await getMoves(days, area);
     if (stale && !warm)
       after(() =>
-        refreshSeoulMoves().catch((e) =>
-          console.warn("[moves] refresh failed", (e as Error).message),
+        refreshMoves(area).catch((e) =>
+          console.warn("[moves] refresh failed", area, (e as Error).message),
         ),
       );
     const cache =

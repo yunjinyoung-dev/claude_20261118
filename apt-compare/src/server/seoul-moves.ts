@@ -11,6 +11,7 @@ import householdsData from "@/data/complex-households.json";
 import { getTransactionProvider } from "@/providers/transactions";
 import { readJson, writeJson } from "./blob-store";
 import { REGIONS } from "./regions";
+import type { RegionEntry } from "@/domain/regions";
 
 const HH = (householdsData as unknown as { items: Record<string, number> })
   .items;
@@ -25,7 +26,9 @@ export interface SeoulMovesResponse {
   days: MovePeriod;
   /** 받아 온 자료 중 가장 최근 계약일 */
   latest: string | null;
-  districts: (DistrictMove & { name: string })[];
+  area: MoveArea;
+  /** name: 순위용 짧은 이름, fullName: "성남시 분당구" */
+  districts: (DistrictMove & { name: string; fullName: string })[];
   moves: Move[];
   warnings: string[];
   source: "molit" | "sample";
@@ -40,10 +43,30 @@ export interface SeoulMovesResponse {
  *  - old.json     : 그 이전 10개월 원자료 (직전 거래 찾기용, 거의 안 바뀜) → 7일마다 다시 받음
  * 국토부가 일부 구를 거절해도 저장해 둔 자료로 메워 결과가 비지 않게 한다.
  */
-const KEY = {
-  results: "moves/v1/results.json",
-  recent: "moves/v1/recent.json",
-  old: "moves/v1/old.json",
+export const MOVE_AREAS = ["seoul", "gg"] as const;
+export type MoveArea = (typeof MOVE_AREAS)[number];
+const AREAS: Record<
+  MoveArea,
+  { label: string; list: RegionEntry[]; prefix: string }
+> = {
+  seoul: {
+    label: "서울",
+    list: REGIONS.filter((r) => r.sido === "서울특별시"),
+    prefix: "moves/v1/",
+  },
+  gg: {
+    label: "경기",
+    list: REGIONS.filter((r) => r.sido.startsWith("경기")),
+    prefix: "moves/v1/gg/",
+  },
+};
+const keysOf = (area: MoveArea) => {
+  const p = AREAS[area].prefix;
+  return {
+    results: `${p}results.json`,
+    recent: `${p}recent.json`,
+    old: `${p}old.json`,
+  };
 };
 const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
 const OLD_TTL_MS = 7 * 86_400_000;
@@ -63,13 +86,12 @@ type MonthStore<R> = Record<
 /** 지난 달 원자료는 직전 거래로만 쓰므로 [단지, 평형, 가격, 계약일, 층]만 */
 type OldRow = [string, number, number, string, number | null];
 
-const SEOUL = REGIONS.filter((r) => r.sido === "서울특별시");
 const shift = (iso: string, days: number) =>
   new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000)
     .toISOString()
     .slice(0, 10);
-const guName = (cd: string) =>
-  SEOUL.find((r) => r.lawdCd === cd)?.sigungu ?? cd;
+/** 순위에 쓰는 짧은 이름: "성남시 분당구" → "분당구" (경기도 안에서 구 이름은 겹치지 않음) */
+const shortName = (sigungu: string) => sigungu.split(" ").at(-1) ?? sigungu;
 
 async function fetchMonth(lawdCd: string, ym: YearMonth): Promise<MoveInput[]> {
   return (await getTransactionProvider().getTrades(lawdCd, ym))
@@ -120,6 +142,7 @@ const fromOld = ([
  * @returns 이번에 받지 못했고 저장분도 없는 구 이름
  */
 async function refreshMonths<R>(
+  list: RegionEntry[],
   store: MonthStore<R>,
   months: YearMonth[],
   convert: (r: MoveInput) => R,
@@ -128,10 +151,12 @@ async function refreshMonths<R>(
   // 다시 받을 달은 전부, 아니면 저장분에 없는 구만
   const jobs = months.flatMap((ym) => {
     const all = needsFetch(ym);
-    return SEOUL.filter((r) => all || !store[ym]?.gu[r.lawdCd]).map((r) => ({
-      ym,
-      r,
-    }));
+    return list
+      .filter((r) => all || !store[ym]?.gu[r.lawdCd])
+      .map((r) => ({
+        ym,
+        r,
+      }));
   });
   const settle = async (j: (typeof jobs)[number]) => {
     try {
@@ -155,18 +180,19 @@ async function refreshMonths<R>(
   }
   // 그 달 25개 구가 모두 이번에 새로 받아졌거나 처음 다 채워졌을 때 받은 시각 갱신 (일부 실패면 다음에 다시)
   for (const ym of new Set(jobs.map((j) => j.ym))) {
-    const full = jobs.filter((j) => j.ym === ym).length === SEOUL.length;
+    const full = jobs.filter((j) => j.ym === ym).length === list.length;
     if (!failedMonths.has(ym) && (full || store[ym].fetchedAt === 0))
       store[ym].fetchedAt = now;
   }
   const missing = new Set<string>();
   for (const ym of months)
-    for (const r of SEOUL) if (!store[ym]?.gu[r.lawdCd]) missing.add(r.sigungu);
+    for (const r of list) if (!store[ym]?.gu[r.lawdCd]) missing.add(r.sigungu);
   return { missing, changed: jobs.length > 0 && results.some((x) => x.rows) };
 }
 
 /** 원자료로 기간별 결과 계산 */
 function compute(
+  area: MoveArea,
   rows: MoveInput[],
   days: MovePeriod,
   warnings: string[],
@@ -187,7 +213,13 @@ function compute(
     to,
     days,
     latest,
-    districts: districts.map((d) => ({ ...d, name: guName(d.lawdCd) })),
+    area,
+    districts: districts.map((d) => {
+      const full =
+        AREAS[area].list.find((r) => r.lawdCd === d.lawdCd)?.sigungu ??
+        d.lawdCd;
+      return { ...d, name: shortName(full), fullName: full };
+    }),
     moves: moves
       .map((m) => (HH[m.complexId] ? { ...m, households: HH[m.complexId] } : m))
       .sort((a, b) => a.ratio - b.ratio),
@@ -198,7 +230,9 @@ function compute(
 }
 
 /** 국토부에서 새로 받아 세 기간 결과를 다시 계산하고 저장 */
-async function rebuild(): Promise<Results> {
+async function rebuild(area: MoveArea): Promise<Results> {
+  const { list } = AREAS[area];
+  const KEY = keysOf(area);
   const months = recentMonths(TOTAL_MONTHS);
   const recentYms = months.slice(-RECENT_MONTHS);
   const oldYms = months.slice(0, -RECENT_MONTHS);
@@ -220,12 +254,14 @@ async function rebuild(): Promise<Results> {
   const now = Date.now();
   const [recent, old] = await Promise.all([
     refreshMonths(
+      list,
       recentStore,
       recentYms,
       (r) => r,
       () => true,
     ),
     refreshMonths(
+      list,
       oldStore,
       oldYms,
       toOld,
@@ -244,19 +280,18 @@ async function rebuild(): Promise<Results> {
 
   const rows: MoveInput[] = [];
   for (const ym of recentYms)
-    for (const list of Object.values(recentStore[ym]?.gu ?? {}))
-      rows.push(...list);
+    for (const l of Object.values(recentStore[ym]?.gu ?? {})) rows.push(...l);
   for (const ym of oldYms)
-    for (const list of Object.values(oldStore[ym]?.gu ?? {}))
-      for (const r of list) rows.push(fromOld(r));
+    for (const l of Object.values(oldStore[ym]?.gu ?? {}))
+      for (const r of l) rows.push(fromOld(r));
 
   const missing = new Set([...recent.missing, ...old.missing]);
   const warnings = missing.size
     ? [
-        `일부 구 자료를 아직 못 받았어요(${[...missing].join(", ")}). 잠시 뒤 새로고침하면 채워져요.`,
+        `일부 지역 자료를 아직 못 받았어요(${[...missing].map(shortName).join(", ")}). 잠시 뒤 새로고침하면 채워져요.`,
       ]
     : [];
-  if (missing.size === SEOUL.length)
+  if (missing.size === list.length)
     throw new Error(
       "공공데이터 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.",
     );
@@ -265,70 +300,81 @@ async function rebuild(): Promise<Results> {
     updatedAt,
     complete: missing.size === 0,
     results: Object.fromEntries(
-      MOVE_PERIODS.map((d) => [d, compute(rows, d, warnings, updatedAt)]),
+      MOVE_PERIODS.map((d) => [d, compute(area, rows, d, warnings, updatedAt)]),
     ) as Results["results"],
   };
   await Promise.all([
     recent.changed ? writeJson(KEY.recent, recentStore) : null,
     old.changed ? writeJson(KEY.old, oldStore) : null,
-    doc.complete ? writeJson(KEY.results, doc) : null, // 빠진 구가 있는 결과는 저장하지 않음
+    doc.complete ? writeJson(KEY.results, doc) : null, // 빠진 지역이 있는 결과는 저장하지 않음
   ]);
   return doc;
 }
 
-/* 서버 인스턴스 메모리: 결과 문서 + 진행 중인 재계산 (동시에 여러 번 돌지 않게) */
-let memo: { doc: Results; at: number } | null = null;
-let running: Promise<Results> | null = null;
+/* 서버 인스턴스 메모리: 지역별 결과 문서 + 진행 중인 재계산 (동시에 여러 번 돌지 않게) */
+const memo = new Map<MoveArea, { doc: Results; at: number }>();
+const running = new Map<MoveArea, Promise<Results>>();
 
-export function refreshSeoulMoves(): Promise<Results> {
-  running ??= rebuild()
-    .then((doc) => {
-      if (doc.complete || !memo?.doc.complete) memo = { doc, at: Date.now() };
-      return doc;
-    })
-    .finally(() => (running = null));
-  return running;
+export function refreshMoves(area: MoveArea): Promise<Results> {
+  let p = running.get(area);
+  if (!p) {
+    p = rebuild(area)
+      .then((doc) => {
+        if (doc.complete || !memo.get(area)?.doc.complete)
+          memo.set(area, { doc, at: Date.now() });
+        return doc;
+      })
+      .finally(() => running.delete(area));
+    running.set(area, p);
+  }
+  return p;
 }
 
 const ageMs = (doc: Results) => Date.now() - Date.parse(doc.updatedAt);
 
 /**
- * 서울 구별 등락.
+ * 지역별 실거래 등락.
  * 메모리 → 저장소(results.json) 순으로 찾아 바로 돌려주고, 3시간 지났으면 stale=true (호출한 쪽이 뒤에서 새로 계산).
  * 아무것도 없을 때(처음 한 번)만 기다려서 계산한다.
  */
-export async function getSeoulMoves(
+export async function getMoves(
   days: MovePeriod,
+  area: MoveArea,
 ): Promise<{ data: SeoulMovesResponse; stale: boolean }> {
+  let m = memo.get(area);
   if (
-    !memo ||
-    (!memo.doc.complete && Date.now() - memo.at > 60_000) ||
-    Date.now() - memo.at > 5 * 60_000
+    !m ||
+    (!m.doc.complete && Date.now() - m.at > 60_000) ||
+    Date.now() - m.at > 5 * 60_000
   ) {
-    const saved = await readJson<Results>(KEY.results);
-    if (
-      saved &&
-      (!memo || saved.updatedAt >= memo.doc.updatedAt || !memo.doc.complete)
-    )
-      memo = { doc: saved, at: Date.now() };
+    const saved = await readJson<Results>(keysOf(area).results);
+    if (saved && (!m || saved.updatedAt >= m.doc.updatedAt || !m.doc.complete))
+      memo.set(area, { doc: saved, at: Date.now() });
+    m = memo.get(area);
   }
-  if (!memo) await refreshSeoulMoves();
-  const doc = memo!.doc;
+  if (!m) {
+    await refreshMoves(area);
+    m = memo.get(area)!;
+  }
+  const doc = m.doc;
+  const data = doc.results[days];
+  // 이전 형식(지역 정보 없음)으로 저장된 결과는 바로 새로 계산
   return {
-    data: doc.results[days],
-    stale: !doc.complete || ageMs(doc) > STALE_MS,
+    data: { ...data, area },
+    stale: !doc.complete || !data.area || ageMs(doc) > STALE_MS,
   };
 }
 
-/** 매일 새벽 Cron: 빠진 구가 없을 때까지 1분씩 쉬며 반복 (최대 약 4분) */
-export async function warmSeoulMoves(
+/** 매일 새벽 Cron: 빠진 지역이 없을 때까지 30초씩 쉬며 반복 (최대 약 4분) */
+export async function warmMoves(
+  area: MoveArea,
   budgetMs = 200_000,
 ): Promise<{ complete: boolean; rounds: number; ms: number }> {
   const started = Date.now();
   for (let round = 1; ; round++) {
     let complete = false;
     try {
-      complete = (await refreshSeoulMoves()).complete;
+      complete = (await refreshMoves(area)).complete;
     } catch {
       /* 다음 회차 */
     }

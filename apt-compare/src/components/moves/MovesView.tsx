@@ -41,10 +41,11 @@ const signed = (r: number) => `${r > 0 ? "+" : r < 0 ? "−" : ""}${formatPercen
 const tone = (r: number | null) => (r == null || Math.abs(r) < 0.0005 ? "text-slate-400" : r > 0 ? "text-[var(--up)]" : "text-[var(--down)]");
 
 /** 기기 저장: 마지막으로 받은 온전한 결과 (기간별) */
-const SAVE_KEY = (days: number) => `apt:moves:${days}`;
-function loadSaved(days: number): SeoulMovesResponse | null {
+// 서울은 이전 저장 키 그대로 (이미 저장된 결과 재사용)
+const SAVE_KEY = (days: number, area: Area) => (area === "seoul" ? `apt:moves:${days}` : `apt:moves:${area}:${days}`);
+function loadSaved(days: number, area: Area): SeoulMovesResponse | null {
   try {
-    const raw = localStorage.getItem(SAVE_KEY(days));
+    const raw = localStorage.getItem(SAVE_KEY(days, area));
     const d = raw ? (JSON.parse(raw) as SeoulMovesResponse) : null;
     // 3일 넘은 자료는 쓰지 않는다
     return d && d.updatedAt && Date.now() - Date.parse(d.updatedAt) < 3 * 86_400_000 ? d : null;
@@ -52,21 +53,29 @@ function loadSaved(days: number): SeoulMovesResponse | null {
     return null;
   }
 }
-function save(days: number, d: SeoulMovesResponse) {
+function save(days: number, area: Area, d: SeoulMovesResponse) {
   try {
-    localStorage.setItem(SAVE_KEY(days), JSON.stringify(d));
+    localStorage.setItem(SAVE_KEY(days, area), JSON.stringify(d));
   } catch {
     /* 저장 공간 부족 등은 무시 */
   }
 }
 
-/** 서울 구별 실거래 등락 (직전 거래 대비) */
+type Area = "seoul" | "gg";
+const AREAS: readonly (readonly [Area, string])[] = [
+  ["seoul", "서울"],
+  ["gg", "경기"],
+];
+
+/** 서울·경기 시군구별 실거래 등락 (직전 거래 대비) */
 export function MovesView() {
   const pathname = usePathname();
   const params = useSearchParams();
   const days = ([1, 7, 30] as const).find((d) => String(d) === params.get("days")) ?? 1;
   const sort: Sort = params.get("sort") === "up" ? "up" : "down";
   const gu = params.get("gu");
+  const area: Area = params.get("area") === "gg" ? "gg" : "seoul";
+  const areaLabel = area === "gg" ? "경기" : "서울";
   const pyRaw = params.get("py");
   const hhRaw = params.get("hh");
   const py = useMemo(() => pickKeys(pyRaw, PYEONG_RANGES), [pyRaw]);
@@ -100,12 +109,12 @@ export function MovesView() {
   useEffect(() => {
     const ctrl = new AbortController();
     // 이 기기에 저장해 둔 마지막 결과가 있으면 바로 보여 주고, 뒤에서 최신 자료로 바꾼다
-    const saved = loadSaved(days);
-    setState((s) => (saved ? { kind: "ok", data: saved } : s.kind === "ok" && s.data.days === days ? s : { kind: "loading" }));
+    const saved = loadSaved(days, area);
+    setState((s) => (saved ? { kind: "ok", data: saved } : s.kind === "ok" && s.data.days === days && (s.data.area ?? "seoul") === area ? s : { kind: "loading" }));
     setRefreshing(true);
     setSlow(false);
     const t = setTimeout(() => setSlow(true), 4000);
-    fetch(`/api/moves?days=${days}`, { signal: ctrl.signal })
+    fetch(`/api/moves?days=${days}${area === "seoul" ? "" : `&area=${area}`}`, { signal: ctrl.signal })
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error);
@@ -113,7 +122,7 @@ export function MovesView() {
         // 빠진 구가 있는 결과보다 저장해 둔 온전한 결과가 낫다
         if (fresh.warnings.length && saved) return;
         setState({ kind: "ok", data: fresh });
-        if (!fresh.warnings.length) save(days, fresh);
+        if (!fresh.warnings.length) save(days, area, fresh);
       })
       .catch((e) => {
         if ((e as Error).name === "AbortError" || saved) return;
@@ -127,7 +136,7 @@ export function MovesView() {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [days, retry]);
+  }, [days, area, retry]);
 
   const data = state.kind === "ok" ? state.data : null;
   const moves = useMemo(() => (data ? (filtered ? data.moves.filter((m) => matches(m, py, hh)) : data.moves) : []), [data, filtered, py, hh]);
@@ -150,12 +159,16 @@ export function MovesView() {
   const compared = data?.moves.length ?? 0;
   const filterText = [py.map((r) => r.label).join("·"), hh.length ? `${hh.map((r) => HH_LABEL[r.key]).join("·")}세대` : ""].filter(Boolean).join(" · ");
   const maxAbs = Math.max(0.01, ...districts.map((d) => Math.abs(d.median!)));
+  const fullName = (cd: string) => {
+    const d = data?.districts.find((x) => x.lawdCd === cd);
+    return d?.fullName ?? d?.name ?? "";
+  };
 
   return (
     <main className="space-y-5">
       <header className="pr-12">
         <h1 className="flex min-h-9 items-center text-[22px] font-extrabold tracking-tight">
-          서울 실거래 등락
+          {areaLabel} 실거래 등락
           <FormulaTip label="계산 방법" formula={MOVES_FORMULA} />
         </h1>
         <p className="text-sm text-slate-500">
@@ -165,6 +178,7 @@ export function MovesView() {
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
+        <Segmented value={area} items={AREAS} onChange={(v) => set({ area: v === "seoul" ? null : v, gu: null })} label="지역" />
         <Segmented value={String(days)} items={PERIODS.map(([d, l]) => [String(d), l])} onChange={(v) => set({ days: v === "1" ? null : v, gu: null })} label="기간" />
         <Segmented value={sort} items={[["down", "하락순"], ["up", "상승순"]]} onChange={(v) => set({ sort: v === "down" ? null : v })} label="정렬" />
       </div>
@@ -177,7 +191,7 @@ export function MovesView() {
         <div className="space-y-2">
           <Skeleton className="h-40 rounded-2xl" />
           <Skeleton className="h-64 rounded-2xl" />
-          {slow && <p className="text-xs text-slate-500">서울 25개 구의 1년치 실거래를 모으는 중이에요. 처음 한 번은 1분 정도 걸릴 수 있어요.</p>}
+          {slow && <p className="text-xs text-slate-500">{areaLabel} 시군구의 1년치 실거래를 모으는 중이에요. 처음 한 번은 1분 정도 걸릴 수 있어요.</p>}
         </div>
       )}
       {state.kind === "error" && <ErrorState message={state.message} onRetry={() => setRetry((n) => n + 1)} />}
@@ -202,7 +216,7 @@ export function MovesView() {
           <section aria-labelledby="gu-title" className="space-y-2">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="gu-title" className="shrink-0 text-lg font-bold">
-                구별 {sort === "down" ? "하락순" : "상승순"}
+                {area === "gg" ? "시군구별" : "구별"} {sort === "down" ? "하락순" : "상승순"}
               </h2>
               <span className="truncate text-right text-xs text-slate-400">{filterText || "변동률 중간값 · 흐린 줄은 3건 미만"}</span>
             </div>
@@ -242,7 +256,7 @@ export function MovesView() {
                       {active && (
                         <div className="border-t border-blue-100 bg-slate-50/60 px-4 pb-2 sheet-backdrop">
                           <p className="pt-2.5 text-xs font-medium text-slate-500">
-                            {d.name} 아파트 거래 {guList.length}건 · {sort === "down" ? "많이 내린 순" : "많이 오른 순"}
+                            {fullName(d.lawdCd) || d.name} 아파트 거래 {guList.length}건 · {sort === "down" ? "많이 내린 순" : "많이 오른 순"}
                           </p>
                           <ul className="divide-y divide-slate-100">
                             {guList.slice(0, guShown).map((m) => (
@@ -272,7 +286,7 @@ export function MovesView() {
           <section aria-labelledby="deal-title" className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
               <h2 id="deal-title" className="text-lg font-bold">
-                서울 전체 거래 {sort === "down" ? "하락순" : "상승순"} <span className="text-sm font-normal text-slate-400">{list.length}건</span>
+                {areaLabel} 전체 거래 {sort === "down" ? "하락순" : "상승순"} <span className="text-sm font-normal text-slate-400">{list.length}건</span>
               </h2>
             </div>
             {list.length === 0 ? (
@@ -280,7 +294,7 @@ export function MovesView() {
             ) : (
               <ul className="divide-y divide-slate-100 rounded-2xl bg-white px-4">
                 {list.slice(0, shown).map((m) => (
-                  <MoveRow key={`${m.complexId}-${m.areaKey}-${m.date}-${m.floor}-${m.price}`} m={m} gu={data.districts.find((d) => d.lawdCd === m.lawdCd)?.name ?? ""} />
+                  <MoveRow key={`${m.complexId}-${m.areaKey}-${m.date}-${m.floor}-${m.price}`} m={m} gu={fullName(m.lawdCd)} />
                 ))}
               </ul>
             )}
