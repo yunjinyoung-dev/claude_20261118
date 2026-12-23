@@ -71,7 +71,9 @@ const keysOf = (area: MoveArea) => {
 const STALE_MS = 3 * 3600_000; // 결과가 이보다 오래되면 뒤에서 새로 계산
 const OLD_TTL_MS = 7 * 86_400_000;
 const RECENT_MONTHS = 3;
-const TOTAL_MONTHS = 13; // 직전 거래는 1년 안에서 찾는다
+const TOTAL_MONTHS = 13;
+/** 지난 달 원자료를 한 번에 받는 최대 건수: 함수 실행 시간(300초) 안에 끝내고 저장하도록 */
+const OLD_JOBS_PER_RUN = 150; // 직전 거래는 1년 안에서 찾는다
 
 type Results = {
   updatedAt: string;
@@ -147,6 +149,8 @@ async function refreshMonths<R>(
   months: YearMonth[],
   convert: (r: MoveInput) => R,
   needsFetch: (ym: YearMonth) => boolean,
+  /** 한 번에 받을 최대 건수 (넘치면 다음 계산 때 이어서) */
+  maxJobs = Infinity,
 ): Promise<{ missing: Set<string>; changed: boolean }> {
   // 다시 받을 달은 전부, 아니면 저장분에 없는 구만
   const jobs = months.flatMap((ym) => {
@@ -158,6 +162,9 @@ async function refreshMonths<R>(
         r,
       }));
   });
+  // 최근 달부터 (지난 달 자료는 오래된 것부터 버려지므로 새 달이 더 중요)
+  jobs.reverse();
+  jobs.splice(maxJobs);
   const settle = async (j: (typeof jobs)[number]) => {
     try {
       return { j, rows: (await fetchMonth(j.r.lawdCd, j.ym)).map(convert) };
@@ -269,6 +276,7 @@ async function rebuild(area: MoveArea): Promise<Results> {
         !oldStore[ym] ||
         (oldStore[ym].fetchedAt > 0 &&
           now - oldStore[ym].fetchedAt > OLD_TTL_MS),
+      OLD_JOBS_PER_RUN,
     ),
   ]);
   // 범위를 벗어난 달은 버림
@@ -285,16 +293,22 @@ async function rebuild(area: MoveArea): Promise<Results> {
     for (const l of Object.values(oldStore[ym]?.gu ?? {}))
       for (const r of l) rows.push(fromOld(r));
 
+  // 받은 만큼은 먼저 저장 (다음 계산은 빠진 것만 받으면 됨)
+  await Promise.all([
+    recent.changed ? writeJson(KEY.recent, recentStore) : null,
+    old.changed ? writeJson(KEY.old, oldStore) : null,
+  ]);
+  if (!rows.some((r) => r.aptNm))
+    throw new Error(
+      "공공데이터 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.",
+    );
+
   const missing = new Set([...recent.missing, ...old.missing]);
   const warnings = missing.size
     ? [
         `일부 지역 자료를 아직 못 받았어요(${[...missing].map(shortName).join(", ")}). 잠시 뒤 새로고침하면 채워져요.`,
       ]
     : [];
-  if (missing.size === list.length)
-    throw new Error(
-      "공공데이터 서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.",
-    );
   const updatedAt = new Date().toISOString();
   const doc: Results = {
     updatedAt,
@@ -303,11 +317,7 @@ async function rebuild(area: MoveArea): Promise<Results> {
       MOVE_PERIODS.map((d) => [d, compute(area, rows, d, warnings, updatedAt)]),
     ) as Results["results"],
   };
-  await Promise.all([
-    recent.changed ? writeJson(KEY.recent, recentStore) : null,
-    old.changed ? writeJson(KEY.old, oldStore) : null,
-    doc.complete ? writeJson(KEY.results, doc) : null, // 빠진 지역이 있는 결과는 저장하지 않음
-  ]);
+  if (doc.complete) await writeJson(KEY.results, doc); // 빠진 지역이 있는 결과는 저장하지 않음
   return doc;
 }
 
@@ -368,7 +378,7 @@ export async function getMoves(
 /** 매일 새벽 Cron: 빠진 지역이 없을 때까지 30초씩 쉬며 반복 (최대 약 4분) */
 export async function warmMoves(
   area: MoveArea,
-  budgetMs = 200_000,
+  budgetMs = 110_000,
 ): Promise<{ complete: boolean; rounds: number; ms: number }> {
   const started = Date.now();
   for (let round = 1; ; round++) {
